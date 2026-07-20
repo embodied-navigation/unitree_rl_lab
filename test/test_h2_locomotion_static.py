@@ -61,3 +61,27 @@ def test_h2_environment_contract():
     assert "right_ankle_pitch_link" in source
     assert "MeshPlaneTerrainCfg" in source
     assert "num_envs=4096" in source
+
+
+def test_h2_articulation_contract():
+    source = UNITREE_CFG.read_text(encoding="utf-8")
+    assert "def resolve_workspace_asset" in source
+    assert "UNITREE_H2_CFG" in source
+    assert "H2_simple.urdf" in source
+    for group in ("H2_HIP", "H2_KNEE", "H2_ANKLE", "H2_WAIST"):
+        assert f'"{group}"' in source
+
+
+def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
+    tree = parse_python(UNITREE_CFG)
+    assignment = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
+    )
+    init_state = next(keyword.value for keyword in assignment.value.keywords if keyword.arg == "init_state")
+    joint_pos = next(keyword.value for keyword in init_state.keywords if keyword.arg == "joint_pos")
+    patterns = {ast.literal_eval(key) for key in joint_pos.keys}
+    specific_patterns = {".*_hip_pitch_joint", ".*_knee_joint", ".*_ankle_pitch_joint"}
+    assert specific_patterns <= patterns
+    assert ".*" not in patterns
