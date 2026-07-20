@@ -55,11 +55,78 @@ def test_h2_registration_and_runner_contract():
 
 def test_h2_environment_contract():
     source = H2_ENV_CFG.read_text(encoding="utf-8")
-    for joint in EXPECTED_JOINTS:
-        assert joint in source
-    assert "left_ankle_pitch_link" in source
-    assert "right_ankle_pitch_link" in source
-    assert "MeshPlaneTerrainCfg" in source
+    tree = parse_python(H2_ENV_CFG)
+    actions_cfg = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ActionsCfg"
+    )
+    action_assignment = next(
+        node for node in actions_cfg.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "JointPositionAction" for target in node.targets)
+    )
+    assert sum(
+        isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "JointPositionActionCfg"
+        for node in actions_cfg.body
+    ) == 1
+    action_keywords = {keyword.arg: keyword.value for keyword in action_assignment.value.keywords}
+    assert ast.literal_eval(action_keywords["joint_names"]) == EXPECTED_JOINTS
+    assert ast.literal_eval(action_keywords["preserve_order"]) is True
+    assert ast.literal_eval(action_keywords["use_default_offset"]) is True
+    assert ast.literal_eval(action_keywords["scale"]) == {
+        ".*_hip_.*": 0.25,
+        ".*_knee_joint": 0.25,
+        ".*_ankle_.*": 0.25,
+        "waist_.*_joint": 0.10,
+    }
+
+    foot_links = ["left_ankle_pitch_link", "right_ankle_pitch_link"]
+    feet_assignment = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "FEET_LINKS" for target in node.targets)
+    )
+    assert ast.literal_eval(feet_assignment.value) == foot_links
+    assert 'body_names=".*ankle.*"' not in source
+    assert source.count("body_names=FEET_LINKS") == 5
+
+    assert "height_scanner" not in source
+    assert "terrain_levels" not in source
+    assert "joint_deviation_arms" not in source
+    assert "MeshPlaneTerrainCfg(proportion=1.0)" in source
+    assert source.count("MeshPlaneTerrainCfg(") == 1
+    assert 'joint_names=["waist_.*_joint"]' in source
+    assert 'body_names=["pelvis", "torso_link"]' in source
+    commands_cfg = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "CommandsCfg"
+    )
+    command_assignment = next(
+        node for node in commands_cfg.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "base_velocity" for target in node.targets)
+    )
+    command_keywords = {keyword.arg: keyword.value for keyword in command_assignment.value.keywords}
+
+    def velocity_ranges(keyword_name):
+        return {
+            keyword.arg: ast.literal_eval(keyword.value)
+            for keyword in command_keywords[keyword_name].keywords
+        }
+
+    assert velocity_ranges("ranges") == {
+        "lin_vel_x": (-0.1, 0.1),
+        "lin_vel_y": (-0.1, 0.1),
+        "ang_vel_z": (-0.1, 0.1),
+    }
+    assert velocity_ranges("limit_ranges") == {
+        "lin_vel_x": (-0.3, 1.0),
+        "lin_vel_y": (-0.3, 0.3),
+        "ang_vel_z": (-0.5, 0.5),
+    }
     assert "num_envs=4096" in source
 
 
