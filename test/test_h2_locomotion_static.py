@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
+import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
+
+import pytest
 
 
 SUBMODULE_ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +17,8 @@ H2_ENV_CFG = PACKAGE_ROOT / "tasks/locomotion/robots/h2/velocity_env_cfg.py"
 H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
 UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
 PPO_CFG = PACKAGE_ROOT / "tasks/locomotion/agents/rsl_rl_ppo_cfg.py"
+H2_EVALUATION = PACKAGE_ROOT / "tasks/locomotion/robots/h2/evaluation.py"
+H2_EVALUATOR = SUBMODULE_ROOT / "scripts/rsl_rl/evaluate_h2.py"
 
 EXPECTED_JOINTS = [
     "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
@@ -191,3 +197,256 @@ def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
     specific_patterns = {".*_hip_pitch_joint", ".*_knee_joint", ".*_ankle_pitch_joint"}
     assert specific_patterns <= patterns
     assert ".*" not in patterns
+
+
+def test_h2_evaluation_accumulator_uses_active_valid_samples_and_episode_masks():
+    assert H2_EVALUATION.is_file(), H2_EVALUATION
+    spec = importlib.util.spec_from_file_location("h2_evaluation", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    accumulator = module.H2EvaluationAccumulator(num_envs=2)
+    accumulator.update(
+        command_velocity=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        measured_velocity=[[1.0, 0.0, 0.0], [float("nan"), 0.0, 0.0]],
+        active_mask=[True, True],
+        undesired_contact_mask=[False, True],
+    )
+    accumulator.update(
+        command_velocity=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        measured_velocity=[[0.0, 2.0, 1.0], [9.0, 9.0, 9.0]],
+        active_mask=[True, False],
+        undesired_contact_mask=[True, True],
+    )
+
+    summary = accumulator.summary()
+    assert summary.keys() == {
+        "survival_rate",
+        "linear_velocity_rmse",
+        "yaw_velocity_rmse",
+        "undesired_contact_episode_rate",
+        "invalid_count",
+    }
+    assert summary["survival_rate"] == 0.5
+    assert math.isclose(summary["linear_velocity_rmse"], math.sqrt(2.5))
+    assert math.isclose(summary["yaw_velocity_rmse"], math.sqrt(0.5))
+    assert summary["undesired_contact_episode_rate"] == 1.0
+    assert summary["invalid_count"] == 1
+
+
+def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
+    assert H2_EVALUATOR.is_file(), H2_EVALUATOR
+    source = H2_EVALUATOR.read_text(encoding="utf-8")
+    parse_python(H2_EVALUATOR)
+
+    assert 'default="Unitree-H2-Velocity"' in source
+    assert 'parser.add_argument("--checkpoint", required=True' in source
+    assert 'parser.add_argument("--num_envs", type=int, default=256' in source
+    assert 'parser.add_argument("--duration", type=float, default=20.0' in source
+    assert 'parser.add_argument("--seed", type=int, default=42' in source
+    assert 'parser.add_argument("--output", type=str, default=None' in source
+    for scenario in (
+        '"stand": (0.0, 0.0, 0.0)',
+        '"forward": (0.5, 0.0, 0.0)',
+        '"backward": (-0.2, 0.0, 0.0)',
+        '"left": (0.0, 0.2, 0.0)',
+        '"right": (0.0, -0.2, 0.0)',
+        '"yaw_left": (0.0, 0.0, 0.3)',
+        '"yaw_right": (0.0, 0.0, -0.3)',
+        '"mixed": None',
+    ):
+        assert scenario in source
+
+    assert 'command_manager.get_term("base_velocity").vel_command_b' in source
+    assert "root_lin_vel_b" in source
+    assert "root_ang_vel_b" in source
+    assert "net_forces_w_history" in source
+    assert "robot.data.soft_joint_pos_limits" in source
+    assert "soft_limits[..., 0] - 1.0e-6" in source
+    assert "soft_limits[..., 1] + 1.0e-6" in source
+    assert "state_sample_mask=" in source
+    assert "manager_env._reset_idx = reset_with_capture" in source
+    assert "manager_env._reset_idx = self._original_reset_idx" in source
+    assert "capture.restore()" in source
+    assert "enable_corruption = False" in source
+    for event in ("push_robot", "physics_material", "add_base_mass"):
+        assert f"env_cfg.events.{event} = None" in source
+    assert '"checkpoint":' in source
+    assert '"scenarios":' in source
+    assert '"aggregate":' in source
+    assert '"passed":' in source
+    assert '"survival_rate": 0.90' in source
+    assert '"linear_velocity_rmse": 0.20' in source
+    assert '"yaw_velocity_rmse": 0.25' in source
+    assert '"undesired_contact_episode_rate": 0.05' in source
+    assert "return 0 if result[\"passed\"] else 1" in source
+    assert "return 2" in source
+    assert "finally:" in source
+
+
+def test_h2_evaluation_accumulator_accepts_explicit_invalid_mask():
+    spec = importlib.util.spec_from_file_location("h2_evaluation_invalid", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    accumulator = module.H2EvaluationAccumulator(num_envs=1)
+    accumulator.update(
+        command_velocity=[[0.0, 0.0, 0.0]],
+        measured_velocity=[[0.0, 0.0, 0.0]],
+        active_mask=[True],
+        undesired_contact_mask=[False],
+        invalid_mask=[True],
+    )
+    with pytest.raises(ValueError, match="no active finite"):
+        accumulator.summary()
+
+
+def test_h2_evaluation_counts_terminal_step_but_marks_environment_not_survived():
+    spec = importlib.util.spec_from_file_location("h2_evaluation_terminal", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    accumulator = module.H2EvaluationAccumulator(num_envs=2)
+    accumulator.update(
+        command_velocity=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+        measured_velocity=[[100.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        active_mask=[True, True],
+        state_sample_mask=[False, True],
+        survivor_mask=[False, True],
+        undesired_contact_mask=[True, False],
+        invalid_mask=[True, False],
+    )
+
+    summary = accumulator.summary()
+    assert summary == {
+        "survival_rate": 0.5,
+        "linear_velocity_rmse": 1.0,
+        "yaw_velocity_rmse": 0.0,
+        "undesired_contact_episode_rate": 0.5,
+        "invalid_count": 1,
+    }
+
+
+def test_h2_joint_limit_invalid_mask_handles_tolerance_and_nonfinite_values():
+    spec = importlib.util.spec_from_file_location("h2_evaluation_limits", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    invalid = module.joint_limit_invalid_mask(
+        joint_positions=[[1.0000005, 0.0], [1.000002, 0.0], [float("nan"), 0.0]],
+        soft_joint_position_limits=[[[-1.0, 1.0], [-0.5, 0.5]]] * 3,
+        tolerance=1.0e-6,
+    )
+    assert invalid == [False, True, True]
+
+
+def test_h2_pre_reset_samples_replace_terminal_reset_rows():
+    spec = importlib.util.spec_from_file_location("h2_evaluation_snapshot", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    measured = module.merge_pre_reset_samples(
+        post_reset_values=[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        pre_reset_values=[[2.0, 0.0, 0.0], [9.0, 9.0, 9.0]],
+        captured_mask=[True, False],
+    )
+    joints = module.merge_pre_reset_samples(
+        post_reset_values=[[0.0, 0.0], [0.0, 0.0]],
+        pre_reset_values=[[1.1, 0.0], [9.0, 9.0]],
+        captured_mask=[True, False],
+    )
+    contacts = module.merge_pre_reset_samples(
+        post_reset_values=[False, False],
+        pre_reset_values=[True, False],
+        captured_mask=[True, False],
+    )
+    assert measured == [[2.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+    assert joints == [[1.1, 0.0], [0.0, 0.0]]
+    assert contacts == [True, False]
+    assert module.joint_limit_invalid_mask(
+        joints,
+        [[[-1.0, 1.0], [-1.0, 1.0]]] * 2,
+    ) == [True, False]
+
+
+def test_h2_evaluator_step_loop_has_no_device_to_python_transfers():
+    tree = parse_python(H2_EVALUATOR)
+    evaluate_scenario = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_evaluate_scenario"
+    )
+    forbidden = {
+        node.attr
+        for node in ast.walk(evaluate_scenario)
+        if isinstance(node, ast.Attribute) and node.attr in {"cpu", "tolist", "item"}
+    }
+    assert forbidden == set()
+
+
+def test_h2_evaluator_uses_public_accumulator_device_backend():
+    source = H2_EVALUATOR.read_text(encoding="utf-8")
+    assert "_DeviceEvaluationAccumulator" not in source
+    assert "H2EvaluationAccumulator(manager_env.num_envs, device=manager_env.device)" in source
+
+
+def test_h2_evaluator_post_step_tensor_updates_stay_in_inference_mode():
+    tree = parse_python(H2_EVALUATOR)
+    evaluate_scenario = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_evaluate_scenario"
+    )
+    inference_scope = next(
+        node
+        for node in ast.walk(evaluate_scenario)
+        if isinstance(node, ast.With)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Attribute)
+            and item.context_expr.func.attr == "inference_mode"
+            for item in node.items
+        )
+        and "env.step(actions)" in ast.unparse(node)
+    )
+    scope_source = ast.unparse(inference_scope)
+    assert "env.step(actions)" in scope_source
+    assert "measured[capture.captured_mask] =" in scope_source
+    assert "joint_positions[capture.captured_mask] =" in scope_source
+    assert "accumulator.update(" in scope_source
+
+
+def test_h2_evaluator_prints_traceback_before_error_summary():
+    source = H2_EVALUATOR.read_text(encoding="utf-8")
+    traceback_index = source.index("traceback.print_exc()")
+    error_index = source.index('print(f"[ERROR] H2 evaluation failed: {error}"')
+    assert traceback_index < error_index
+
+
+def test_h2_evaluator_scenario_reset_stays_in_inference_mode():
+    tree = parse_python(H2_EVALUATOR)
+    evaluate_scenario = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_evaluate_scenario"
+    )
+    inference_scopes = [
+        node
+        for node in ast.walk(evaluate_scenario)
+        if isinstance(node, ast.With)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and isinstance(item.context_expr.func, ast.Attribute)
+            and item.context_expr.func.attr == "inference_mode"
+            for item in node.items
+        )
+    ]
+    assert any(
+        "manager_env.reset()" in ast.unparse(scope)
+        and "_set_fixed_command(manager_env, commands)" in ast.unparse(scope)
+        and "env.get_observations()" in ast.unparse(scope)
+        for scope in inference_scopes
+    )
