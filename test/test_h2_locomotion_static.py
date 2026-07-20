@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+
+SUBMODULE_ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE_ROOT = SUBMODULE_ROOT.parents[1]
+PACKAGE_ROOT = SUBMODULE_ROOT / "source/unitree_rl_lab/unitree_rl_lab"
+H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
+H2_ENV_CFG = PACKAGE_ROOT / "tasks/locomotion/robots/h2/velocity_env_cfg.py"
+H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
+UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
+PPO_CFG = PACKAGE_ROOT / "tasks/locomotion/agents/rsl_rl_ppo_cfg.py"
+
+EXPECTED_JOINTS = [
+    "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
+    "left_knee_joint", "left_ankle_roll_joint", "left_ankle_pitch_joint",
+    "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
+    "right_knee_joint", "right_ankle_roll_joint", "right_ankle_pitch_joint",
+    "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
+]
+
+
+def parse_python(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def test_h2_urdf_contract():
+    root = ET.parse(H2_URDF).getroot()
+    movable = [
+        joint.attrib["name"] for joint in root.findall("joint")
+        if joint.attrib["type"] in {"revolute", "continuous", "prismatic"}
+    ]
+    assert movable == EXPECTED_JOINTS
+    assert root.find("./link[@name='left_ankle_pitch_link']") is not None
+    assert root.find("./link[@name='right_ankle_pitch_link']") is not None
+
+
+def test_h2_python_files_exist_and_parse():
+    for path in (H2_ENV_CFG, H2_REGISTRY, UNITREE_CFG, PPO_CFG):
+        assert path.is_file(), path
+        parse_python(path)
+
+
+def test_h2_registration_and_runner_contract():
+    registry = H2_REGISTRY.read_text(encoding="utf-8")
+    runner = PPO_CFG.read_text(encoding="utf-8")
+    assert 'id="Unitree-H2-Velocity"' in registry
+    assert "H2PPORunnerCfg" in runner
+    assert "max_iterations = 5000" in runner
+    assert 'experiment_name = "h2_velocity"' in runner
+
+
+def test_h2_environment_contract():
+    source = H2_ENV_CFG.read_text(encoding="utf-8")
+    for joint in EXPECTED_JOINTS:
+        assert joint in source
+    assert "left_ankle_pitch_link" in source
+    assert "right_ankle_pitch_link" in source
+    assert "MeshPlaneTerrainCfg" in source
+    assert "num_envs=4096" in source
