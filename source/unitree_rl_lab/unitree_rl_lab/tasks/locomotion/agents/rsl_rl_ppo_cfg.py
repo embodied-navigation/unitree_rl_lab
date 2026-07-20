@@ -34,3 +34,12 @@ class BasePPORunnerCfg(RslRlOnPolicyRunnerCfg):
         desired_kl=0.01,
         max_grad_norm=1.0,
     )
+
+
+@configclass
+class H2PPORunnerCfg(BasePPORunnerCfg):
+    num_steps_per_env = 24
+    max_iterations = 5000
+    save_interval = 100
+    experiment_name = "h2_velocity"
+    seed = 42

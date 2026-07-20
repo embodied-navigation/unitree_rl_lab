@@ -46,11 +46,50 @@ def test_h2_python_files_exist_and_parse():
 
 def test_h2_registration_and_runner_contract():
     registry = H2_REGISTRY.read_text(encoding="utf-8")
-    runner = PPO_CFG.read_text(encoding="utf-8")
     assert 'id="Unitree-H2-Velocity"' in registry
-    assert "H2PPORunnerCfg" in runner
-    assert "max_iterations = 5000" in runner
-    assert 'experiment_name = "h2_velocity"' in runner
+
+    registry_tree = parse_python(H2_REGISTRY)
+    register_call = next(
+        node.value for node in registry_tree.body
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "register"
+    )
+    register_keywords = {keyword.arg: keyword.value for keyword in register_call.keywords}
+    registry_kwargs = register_keywords["kwargs"]
+    runner_entry_point = next(
+        value for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
+        if ast.literal_eval(key) == "rsl_rl_cfg_entry_point"
+    )
+    assert ast.literal_eval(runner_entry_point) == (
+        "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:H2PPORunnerCfg"
+    )
+
+    tree = parse_python(PPO_CFG)
+    runner_cfg = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "H2PPORunnerCfg"
+    )
+    assert [base.id for base in runner_cfg.bases if isinstance(base, ast.Name)] == ["BasePPORunnerCfg"]
+    assert [
+        decorator.id for decorator in runner_cfg.decorator_list
+        if isinstance(decorator, ast.Name)
+    ] == ["configclass"]
+    assignments = {
+        target.id: ast.literal_eval(node.value)
+        for node in runner_cfg.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert assignments == {
+        "num_steps_per_env": 24,
+        "max_iterations": 5000,
+        "save_interval": 100,
+        "experiment_name": "h2_velocity",
+        "seed": 42,
+    }
 
 
 def test_h2_environment_contract():
