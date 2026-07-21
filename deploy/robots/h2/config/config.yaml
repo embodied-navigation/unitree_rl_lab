@@ -2,6 +2,18 @@ DDS:
   domain_id: 1
   interface: lo
 
+Sim2Sim:
+  command_ramp_rate: [0.5, 0.5, 0.8]
+  scenarios:
+    - {name: stand, duration: 10.0, command: [0.0, 0.0, 0.0]}
+    - {name: forward, duration: 10.0, command: [0.3, 0.0, 0.0]}
+    - {name: backward, duration: 10.0, command: [-0.2, 0.0, 0.0]}
+    - {name: left, duration: 10.0, command: [0.0, 0.15, 0.0]}
+    - {name: right, duration: 10.0, command: [0.0, -0.15, 0.0]}
+    - {name: yaw_left, duration: 10.0, command: [0.0, 0.0, 0.3]}
+    - {name: yaw_right, duration: 10.0, command: [0.0, 0.0, -0.3]}
+    - {name: stop, duration: 10.0, command: [0.0, 0.0, 0.0]}
+
 FSM:
   _:
     Passive:

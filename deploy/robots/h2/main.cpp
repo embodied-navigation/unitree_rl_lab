@@ -67,6 +67,8 @@ int main(int argc, char** argv)
         spdlog::critical("Unsupported input source '{}'; expected joystick or scripted.", input);
         return EXIT_FAILURE;
     }
+    param::config["Runtime"]["input"] = input;
+    param::config["Runtime"]["output_dir"] = vm["output-dir"].as<std::string>();
 
     std::cout << " --- Unitree Robotics ---\n";
     std::cout << "     H2 Sim2Sim Controller\n";

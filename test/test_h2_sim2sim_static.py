@@ -12,6 +12,7 @@ WORKSPACE_ROOT = SUBMODULE_ROOT.parents[1]
 MUJOCO_ROOT = WORKSPACE_ROOT / "modules/unitree_mujoco"
 H2_DEPLOY_ROOT = SUBMODULE_ROOT / "deploy/robots/h2"
 H2_MJCF = MUJOCO_ROOT / "unitree_robots/h2/h2_mujoco.xml"
+H2_CONTACT_METRICS = MUJOCO_ROOT / "simulate/src/h2_metrics.h"
 H2_MAIN = H2_DEPLOY_ROOT / "main.cpp"
 H2_TYPES = H2_DEPLOY_ROOT / "include/Types.h"
 H2_STATE = H2_DEPLOY_ROOT / "src/State_RLBase.cpp"
@@ -63,6 +64,17 @@ def test_h2_mujoco_first_fifteen_actuators_match_policy_order():
     assert [motor.attrib["joint"] for motor in motors[:15]] == EXPECTED_POLICY_JOINTS
 
 
+def test_h2_mujoco_records_contact_classifications():
+    source = read(H2_CONTACT_METRICS)
+    for marker in (
+        "contacts.csv", "foot_contact", "torso_contact",
+        "non_foot_ground_contact", "self_contact",
+        "left_ankle_pitch_link", "right_ankle_pitch_link",
+        "normal_force", "severe", "50.0",
+    ):
+        assert marker in source
+
+
 def test_h2_controller_uses_hg_messages():
     source = read(H2_TYPES)
     assert "unitree/dds_wrapper/robots/g1/g1.h" in source
@@ -86,6 +98,21 @@ def test_h2_config_defaults_to_simulation_dds():
     assert "domain_id" in source
     assert "interface" in source
     assert "allow-real" in source
+
+
+def test_h2_scripted_scenarios_match_acceptance_sequence():
+    cfg = yaml.safe_load(read(H2_CONFIG))["Sim2Sim"]
+    scenarios = cfg["scenarios"]
+    assert [item["name"] for item in scenarios] == [
+        "stand", "forward", "backward", "left", "right",
+        "yaw_left", "yaw_right", "stop",
+    ]
+    assert [item["duration"] for item in scenarios] == [10.0] * 8
+    assert [item["command"] for item in scenarios] == [
+        [0.0, 0.0, 0.0], [0.3, 0.0, 0.0], [-0.2, 0.0, 0.0],
+        [0.0, 0.15, 0.0], [0.0, -0.15, 0.0],
+        [0.0, 0.0, 0.3], [0.0, 0.0, -0.3], [0.0, 0.0, 0.0],
+    ]
 
 
 def test_h2_policy_contract_is_checked_at_runtime():
