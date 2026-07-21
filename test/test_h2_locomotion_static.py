@@ -136,7 +136,8 @@ def test_h2_environment_contract():
     )
     assert ast.literal_eval(feet_assignment.value) == foot_links
     assert 'body_names=".*ankle.*"' not in source
-    assert source.count("body_names=FEET_LINKS") == 6
+    assert source.count("body_names=FEET_LINKS") == 4
+    assert source.count('body_names=".*ankle_roll.*"') == 2
 
     assert "height_scanner" not in source
     assert "terrain_levels" not in source
@@ -163,9 +164,9 @@ def test_h2_environment_contract():
         }
 
     assert velocity_ranges("ranges") == {
-        "lin_vel_x": (-0.1, 0.1),
-        "lin_vel_y": (-0.1, 0.1),
-        "ang_vel_z": (-0.1, 0.1),
+        "lin_vel_x": (0.2, 0.3),
+        "lin_vel_y": (-0.0, 0.0),
+        "ang_vel_z": (-0.3, 0.3),
     }
     assert velocity_ranges("limit_ranges") == {
         "lin_vel_x": (-0.3, 1.0),
@@ -175,7 +176,7 @@ def test_h2_environment_contract():
     assert "num_envs=4096" in source
 
 
-def test_h2_second_round_reward_curriculum_and_play_contract():
+def test_h2_reward_curriculum_and_play_contract():
     source = H2_ENV_CFG.read_text(encoding="utf-8")
 
     assert "track_lin_vel_xy = RewTerm(" in source
@@ -184,9 +185,10 @@ def test_h2_second_round_reward_curriculum_and_play_contract():
     assert "feet_contact_without_cmd = RewTerm(" in source
     assert 'func=mdp.feet_contact_without_cmd' in source
     assert '"command_name": "base_velocity"' in source
-    assert "weight=2.0" in source
+    assert "lin_vel_x=(0.2, 0.3)" in source
+    assert "weight=1.5" in source
     assert "weight=1.0" in source
-    assert "weight=0.0" in source
+    assert '"period": 0.8' in source
     assert "ang_vel_cmd_levels = CurrTerm(mdp.ang_vel_cmd_levels)" in source
 
     play_cfg = source.split("class RobotPlayEnvCfg", maxsplit=1)[1]

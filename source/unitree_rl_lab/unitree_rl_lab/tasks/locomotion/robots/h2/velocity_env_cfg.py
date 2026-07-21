@@ -145,7 +145,7 @@ class CommandsCfg:
         heading_command=False,
         debug_vis=True,
         ranges=mdp.UniformLevelVelocityCommandCfg.Ranges(
-            lin_vel_x=(-0.1, 0.1), lin_vel_y=(-0.1, 0.1), ang_vel_z=(-0.1, 0.1)
+            lin_vel_x=(0.2, 0.3), lin_vel_y=(-0.0, 0.0), ang_vel_z=(-0.3, 0.3)
         ),
         limit_ranges=mdp.UniformLevelVelocityCommandCfg.Ranges(
             lin_vel_x=(-0.3, 1.0), lin_vel_y=(-0.3, 0.3), ang_vel_z=(-0.5, 0.5)
@@ -223,27 +223,41 @@ FEET_LINKS = ["left_ankle_pitch_link", "right_ankle_pitch_link"]
 
 @configclass
 class RewardsCfg:
+    # 线速度跟踪奖励，核心指标。线速度范围x:[-0.3, 1.0], y:[-0.3, 0.3]
     track_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_yaw_frame_exp,
-        weight=2.0,
+        weight=1.5,
         params={"command_name": "base_velocity", "std": math.sqrt(0.25)},
     )
+    # 角速度跟踪奖励，核心指标。角速度范围[-0.5, 0.5]
     track_ang_vel_z = RewTerm(
         func=mdp.track_ang_vel_z_exp,
         weight=1.0,
         params={"command_name": "base_velocity", "std": math.sqrt(0.25)},
     )
     alive = RewTerm(func=mdp.is_alive, weight=0.15)
+
+    # 速度异常惩罚，避免机器人在z轴方向有较大的线速度，在xy轴有较大的角速度。
     base_linear_velocity = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
-    base_angular_velocity = RewTerm(func=mdp.ang_vel_xy_l2, weight=-0.5)
+    base_angular_velocity = RewTerm(func=mdp.ang_vel_xy_l2, weight=-0.1)
+
+    # 关节运动惩罚，避免关节速度过快、加速度过快。
     joint_acc = RewTerm(func=mdp.joint_acc_l2, weight=-2.5e-7)
-    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.05)
+
+    # 策略变化惩罚，避免策略在连续时间步之间变化过大，鼓励平滑的动作输出。
+    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.02)
+
+    # 关节位置限制惩罚，避免关节位置超过限制范围。
     dof_pos_limits = RewTerm(func=mdp.joint_pos_limits, weight=-5.0)
+
+    # 腰部扭动惩罚，防止腰部扭动过大，导致机器人不稳定。
     joint_deviation_torso = RewTerm(
         func=mdp.joint_deviation_l1,
         weight=-1.0,
         params={"asset_cfg": SceneEntityCfg("robot", joint_names=["waist_.*_joint"])},
     )
+
+    # 大腿扭动惩罚，防止大腿扭动过大，导致机器人不稳定。
     joint_deviation_hips = RewTerm(
         func=mdp.joint_deviation_l1,
         weight=-1.0,
@@ -253,19 +267,26 @@ class RewardsCfg:
             )
         },
     )
-    flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=-1.0)
-    base_height = RewTerm(func=mdp.base_height_l2, weight=-10, params={"target_height": 0.9})
+
+    # 机器倾斜惩罚，鼓励机器人保持平衡和稳定的姿态，避免过度倾斜或翻倒。
+    flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=-10.0)
+
+    # 机器高度惩罚，鼓励机器人保持一定的高度，避免过低或过高。
+    base_height = RewTerm(func=mdp.base_height_l2, weight=-10.0, params={"target_height": 0.9})
+
+    # 机器步态奖励，鼓励机器人按照预期的步态行走，避免不稳定或不自然的步态。
     gait = RewTerm(
         func=mdp.feet_gait,
         weight=0.5,
         params={
-            "period": 0.6,
+            "period": 0.8,
             "offset": [0.0, 0.5],
             "threshold": 0.55,
             "command_name": "base_velocity",
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET_LINKS),
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*ankle_roll.*"),
         },
     )
+
     feet_contact_without_cmd = RewTerm(
         func=mdp.feet_contact_without_cmd,
         weight=0.5,
@@ -282,14 +303,16 @@ class RewardsCfg:
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET_LINKS),
         },
     )
+
+    # 机器脚抬起高度奖励，鼓励机器人在行走过程中抬起脚的高度，避免脚过低或过高。
     feet_clearance = RewTerm(
         func=mdp.foot_clearance_reward,
-        weight=0.0,
+        weight=1.0,
         params={
             "std": 0.05,
             "tanh_mult": 2.0,
             "target_height": 0.15,
-            "asset_cfg": SceneEntityCfg("robot", body_names=FEET_LINKS),
+            "asset_cfg": SceneEntityCfg("robot", body_names=".*ankle_roll.*"),
         },
     )
     feet_contact_forces = RewTerm(
@@ -316,16 +339,16 @@ class RewardsCfg:
 @configclass
 class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
-    base_height = DoneTerm(func=mdp.root_height_below_minimum, params={"minimum_height": 0.3})
-    base_contact = DoneTerm(
-        func=mdp.illegal_contact,
-        params={
-            "sensor_cfg": SceneEntityCfg(
-                "contact_forces", body_names=["pelvis", "torso_link"]
-            ),
-            "threshold": 1.0,
-        },
-    )
+    base_height = DoneTerm(func=mdp.root_height_below_minimum, params={"minimum_height": 0.7})
+    # base_contact = DoneTerm(
+    #     func=mdp.illegal_contact,
+    #     params={
+    #         "sensor_cfg": SceneEntityCfg(
+    #             "contact_forces", body_names=["pelvis", "torso_link"]
+    #         ),
+    #         "threshold": 1.0,
+    #     },
+    # )
 
 
 @configclass
