@@ -85,6 +85,33 @@ Currently supports Unitree **Go2**, **H1** and **G1-29dof** robots.
     python scripts/rsl_rl/play.py --task Unitree-G1-29dof-Velocity
     ```
 
+## H2 Locomotion Training
+
+The `Unitree-H2-Velocity` task trains the 15-actuated-joint H2 model in Isaac Lab. It depends on the H2 asset at `assets/urdf/h2_description/H2_simple.urdf` in the complete root `legged_rl` workspace, so a standalone clone of this submodule cannot run the H2 task.
+
+The local development laptop does not have Isaac Lab installed. On the validation GPU server, use its site-local isolated environment:
+
+```bash
+conda activate legged_rl_unitree_rl_lab
+cd <legged_rl>/modules/unitree_rl_lab
+```
+
+On other systems, activate the Isaac Lab environment created during the normal installation flow before entering the same workspace-relative directory.
+
+Run the formal RTX 4090 training configuration with:
+
+```bash
+python scripts/rsl_rl/train.py --headless --task Unitree-H2-Velocity --num_envs 4096 --max_iterations 5000 --seed 42
+```
+
+Evaluate a checkpoint against the fixed-command scenarios with:
+
+```bash
+python scripts/rsl_rl/evaluate_h2.py --headless --task Unitree-H2-Velocity --checkpoint /path/to/model.pt --num_envs 256 --duration 20 --seed 42 --output logs/h2_evaluation.json
+```
+
+The configured PD parameters are initial training defaults. Verify them against the actual H2 hardware specifications before using the resulting policy beyond Isaac Lab. This task currently makes no deployment, Sim2Sim, or Sim2Real guarantees.
+
 ## Deploy
 
 After the model training is completed, we need to perform sim2sim on the trained strategy in Mujoco to test the performance of the model.
