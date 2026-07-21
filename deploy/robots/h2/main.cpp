@@ -82,6 +82,16 @@ int main(int argc, char** argv)
     std::cout << "Press [R1 + X] to start the velocity policy.\n";
     std::cout << "Press [L2 + B] to return to Passive.\n";
 
+    if (input == "scripted")
+    {
+        spdlog::info("Scripted startup: requesting FixStand in 1 second");
+        sleep(1);
+        fsm->request_state(2);
+        spdlog::info("Scripted startup: requesting Velocity after 4 more seconds");
+        sleep(4);
+        fsm->request_state(3);
+    }
+
     while (true)
     {
         sleep(1);

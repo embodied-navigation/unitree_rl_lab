@@ -4,6 +4,7 @@
 #pragma once
 
 #include <unitree/common/thread/recurrent_thread.hpp>
+#include <atomic>
 #include "BaseState.h"
 #include <spdlog/spdlog.h>
 #include <yaml-cpp/yaml.h>
@@ -69,6 +70,11 @@ public:
 
         states.push_back(std::move(state));
     }
+
+    void request_state(int state_id)
+    {
+        requested_state_.store(state_id);
+    }
     
     ~CtrlFSM()
     {
@@ -78,6 +84,7 @@ public:
     std::vector<std::shared_ptr<BaseState>> states;
 private:
     const double dt = 0.001;
+    std::atomic<int> requested_state_{0};
 
     void run_()
     {
@@ -86,8 +93,8 @@ private:
         currentState->post_run();
         
         // Check if need to change state
-        int nextStateMode = 0;
-        for(int i(0); i<currentState->registered_checks.size(); i++)
+        int nextStateMode = requested_state_.exchange(0);
+        for(int i(0); nextStateMode == 0 && i<currentState->registered_checks.size(); i++)
         {
             if(currentState->registered_checks[i].first())
             {

@@ -18,6 +18,7 @@ H2_STATE = H2_DEPLOY_ROOT / "src/State_RLBase.cpp"
 H2_CONFIG = H2_DEPLOY_ROOT / "config/config.yaml"
 PARAM_HEADER = SUBMODULE_ROOT / "deploy/include/param.h"
 ALGORITHMS_HEADER = SUBMODULE_ROOT / "deploy/include/isaaclab/algorithms/algorithms.h"
+FSM_HEADER = SUBMODULE_ROOT / "deploy/include/FSM/CtrlFSM.h"
 GITIGNORE = SUBMODULE_ROOT / ".gitignore"
 
 EXPECTED_POLICY_JOINTS = [
@@ -109,6 +110,15 @@ def test_h2_cli_contract():
     source = read(PARAM_HEADER)
     for option in ("domain,d", "input", "output-dir", "allow-real"):
         assert option in source
+
+
+def test_h2_scripted_startup_uses_explicit_fsm_requests():
+    main_source = read(H2_MAIN)
+    fsm_source = read(FSM_HEADER)
+    assert 'input == "scripted"' in main_source
+    assert "fsm->request_state(2)" in main_source
+    assert "fsm->request_state(3)" in main_source
+    assert "void request_state(int state_id)" in fsm_source
 
 
 def test_h2_runtime_artifacts_are_ignored():
