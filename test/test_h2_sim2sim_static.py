@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+import yaml
+
+
+SUBMODULE_ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE_ROOT = SUBMODULE_ROOT.parents[1]
+MUJOCO_ROOT = WORKSPACE_ROOT / "modules/unitree_mujoco"
+H2_DEPLOY_ROOT = SUBMODULE_ROOT / "deploy/robots/h2"
+H2_MJCF = MUJOCO_ROOT / "unitree_robots/h2/h2_mujoco.xml"
+H2_MAIN = H2_DEPLOY_ROOT / "main.cpp"
+H2_TYPES = H2_DEPLOY_ROOT / "include/Types.h"
+H2_STATE = H2_DEPLOY_ROOT / "src/State_RLBase.cpp"
+H2_CONFIG = H2_DEPLOY_ROOT / "config/config.yaml"
+PARAM_HEADER = SUBMODULE_ROOT / "deploy/include/param.h"
+GITIGNORE = SUBMODULE_ROOT / ".gitignore"
+
+EXPECTED_POLICY_JOINTS = [
+    "left_hip_pitch_joint",
+    "left_hip_roll_joint",
+    "left_hip_yaw_joint",
+    "left_knee_joint",
+    "left_ankle_roll_joint",
+    "left_ankle_pitch_joint",
+    "right_hip_pitch_joint",
+    "right_hip_roll_joint",
+    "right_hip_yaw_joint",
+    "right_knee_joint",
+    "right_ankle_roll_joint",
+    "right_ankle_pitch_joint",
+    "waist_yaw_joint",
+    "waist_roll_joint",
+    "waist_pitch_joint",
+]
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def test_h2_deploy_files_exist():
+    expected = [
+        H2_DEPLOY_ROOT / "CMakeLists.txt",
+        H2_MAIN,
+        H2_TYPES,
+        H2_STATE,
+        H2_CONFIG,
+    ]
+    for path in expected:
+        assert path.is_file(), path
+
+
+def test_h2_mujoco_first_fifteen_actuators_match_policy_order():
+    root = ET.parse(H2_MJCF).getroot()
+    motors = root.findall("./actuator/motor")
+    assert len(motors) == 31
+    assert [motor.attrib["joint"] for motor in motors[:15]] == EXPECTED_POLICY_JOINTS
+
+
+def test_h2_controller_uses_hg_messages():
+    source = read(H2_TYPES)
+    assert "unitree/dds_wrapper/robots/g1/g1.h" in source
+    assert "unitree::robot::g1::publisher::LowCmd" in source
+    assert "unitree::robot::g1::subscription::LowState" in source
+
+
+def test_h2_config_has_31_motor_entries():
+    cfg = yaml.safe_load(read(H2_CONFIG))["FSM"]
+    assert len(cfg["Passive"]["mode"]) == 31
+    assert len(cfg["Passive"]["kd"]) == 31
+    assert len(cfg["FixStand"]["kp"]) == 31
+    assert len(cfg["FixStand"]["kd"]) == 31
+    assert len(cfg["FixStand"]["qs"][-1]) == 31
+
+
+def test_h2_config_defaults_to_simulation_dds():
+    cfg = yaml.safe_load(read(H2_CONFIG))
+    assert cfg["DDS"] == {"domain_id": 1, "interface": "lo"}
+    source = read(H2_MAIN)
+    assert "domain_id" in source
+    assert "interface" in source
+    assert "allow-real" in source
+
+
+def test_h2_policy_contract_is_checked_at_runtime():
+    source = read(H2_STATE)
+    for marker in (
+        "EXPECTED_OBSERVATION_DIM",
+        "EXPECTED_ACTION_DIM",
+        "EXPECTED_POLICY_JOINTS",
+        "56",
+        "15",
+        "0.02",
+    ):
+        assert marker in source
+
+
+def test_h2_cli_contract():
+    source = read(PARAM_HEADER)
+    for option in ("domain,d", "input", "output-dir", "allow-real"):
+        assert option in source
+
+
+def test_h2_runtime_artifacts_are_ignored():
+    source = read(GITIGNORE)
+    assert "/deploy/robots/h2/config/policy/velocity/exported/" in source
+    assert "/deploy/robots/h2/config/policy/velocity/params/deploy.yaml" in source
+
+
+def test_h2_policy_joint_names_are_present_in_controller():
+    source = read(H2_STATE)
+    quoted_tokens = set(re.findall(r'"([a-z0-9_]+)"', source))
+    assert set(EXPECTED_POLICY_JOINTS) <= quoted_tokens
