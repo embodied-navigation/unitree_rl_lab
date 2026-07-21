@@ -136,7 +136,7 @@ def test_h2_environment_contract():
     )
     assert ast.literal_eval(feet_assignment.value) == foot_links
     assert 'body_names=".*ankle.*"' not in source
-    assert source.count("body_names=FEET_LINKS") == 5
+    assert source.count("body_names=FEET_LINKS") == 6
 
     assert "height_scanner" not in source
     assert "terrain_levels" not in source
@@ -173,6 +173,27 @@ def test_h2_environment_contract():
         "ang_vel_z": (-0.5, 0.5),
     }
     assert "num_envs=4096" in source
+
+
+def test_h2_second_round_reward_curriculum_and_play_contract():
+    source = H2_ENV_CFG.read_text(encoding="utf-8")
+
+    assert "track_lin_vel_xy = RewTerm(" in source
+    assert "track_ang_vel_z = RewTerm(" in source
+    assert "feet_clearance = RewTerm(" in source
+    assert "feet_contact_without_cmd = RewTerm(" in source
+    assert 'func=mdp.feet_contact_without_cmd' in source
+    assert '"command_name": "base_velocity"' in source
+    assert "weight=2.0" in source
+    assert "weight=1.0" in source
+    assert "weight=0.0" in source
+    assert "ang_vel_cmd_levels = CurrTerm(mdp.ang_vel_cmd_levels)" in source
+
+    play_cfg = source.split("class RobotPlayEnvCfg", maxsplit=1)[1]
+    assert "self.observations.policy.enable_corruption = False" in play_cfg
+    assert "self.events.push_robot = None" in play_cfg
+    assert "self.events.physics_material = None" in play_cfg
+    assert "self.events.add_base_mass = None" in play_cfg
 
 
 def test_h2_articulation_contract():

@@ -225,12 +225,12 @@ FEET_LINKS = ["left_ankle_pitch_link", "right_ankle_pitch_link"]
 class RewardsCfg:
     track_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_yaw_frame_exp,
-        weight=1.0,
+        weight=2.0,
         params={"command_name": "base_velocity", "std": math.sqrt(0.25)},
     )
     track_ang_vel_z = RewTerm(
         func=mdp.track_ang_vel_z_exp,
-        weight=0.5,
+        weight=1.0,
         params={"command_name": "base_velocity", "std": math.sqrt(0.25)},
     )
     alive = RewTerm(func=mdp.is_alive, weight=0.15)
@@ -262,6 +262,15 @@ class RewardsCfg:
             "period": 0.6,
             "offset": [0.0, 0.5],
             "threshold": 0.55,
+            "command_name": "base_velocity",
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET_LINKS),
+        },
+    )
+    feet_contact_without_cmd = RewTerm(
+        func=mdp.feet_contact_without_cmd,
+        weight=0.5,
+        params={
+            "command_name": "base_velocity",
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET_LINKS),
         },
     )
@@ -275,7 +284,7 @@ class RewardsCfg:
     )
     feet_clearance = RewTerm(
         func=mdp.foot_clearance_reward,
-        weight=20.0,
+        weight=0.0,
         params={
             "std": 0.05,
             "tanh_mult": 2.0,
@@ -322,6 +331,7 @@ class TerminationsCfg:
 @configclass
 class CurriculumCfg:
     lin_vel_cmd_levels = CurrTerm(mdp.lin_vel_cmd_levels)
+    ang_vel_cmd_levels = CurrTerm(mdp.ang_vel_cmd_levels)
 
 
 @configclass
@@ -360,3 +370,7 @@ class RobotPlayEnvCfg(RobotEnvCfg):
         self.scene.terrain.terrain_generator.num_rows = 1
         self.scene.terrain.terrain_generator.num_cols = 1
         self.commands.base_velocity.ranges = self.commands.base_velocity.limit_ranges
+        self.observations.policy.enable_corruption = False
+        self.events.push_robot = None
+        self.events.physics_material = None
+        self.events.add_base_mass = None
