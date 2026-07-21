@@ -37,6 +37,19 @@ const std::array<const char*, EXPECTED_ACTION_DIM> EXPECTED_POLICY_JOINTS = {
     "waist_pitch_joint",
 };
 
+// The policy action term preserves EXPECTED_POLICY_JOINTS order. The exported
+// joint_ids_map instead maps Isaac articulation data order to SDK motor IDs and
+// must only be used while constructing observations.
+const std::array<int, EXPECTED_ACTION_DIM> POLICY_MOTOR_IDS = {
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+};
+
+const std::array<float, EXPECTED_ACTION_DIM> POLICY_DEFAULT_Q = {
+    -0.15F, 0.0F, 0.0F, 0.30F, 0.0F, -0.15F,
+    -0.15F, 0.0F, 0.0F, 0.30F, 0.0F, -0.15F,
+    0.0F, 0.0F, 0.0F,
+};
+
 const std::array<std::array<float, 2>, EXPECTED_ACTION_DIM> POLICY_HARD_LIMITS = {{
     {-2.4526F, 2.77542F}, {-0.467441F, 2.16886F}, {-2.827F, 2.827F},
     {-0.08725F, 2.53025F}, {-0.349066F, 0.296706F}, {-1.13446F, 0.610865F},
@@ -83,6 +96,20 @@ void validate_policy_contract(isaaclab::ManagerBasedRLEnv* env)
     if (env->robot->data.joint_ids_map.size() != EXPECTED_ACTION_DIM)
     {
         throw std::runtime_error("H2 joint_ids_map must contain 15 entries");
+    }
+
+    const auto action_cfg = env->cfg["actions"]["JointPositionAction"];
+    const auto action_joint_names = action_cfg["joint_names"].as<std::vector<std::string>>();
+    if (action_joint_names.size() != EXPECTED_POLICY_JOINTS.size())
+    {
+        throw std::runtime_error("H2 action joint_names must contain 15 entries");
+    }
+    for (std::size_t i = 0; i < action_joint_names.size(); ++i)
+    {
+        if (action_joint_names[i] != EXPECTED_POLICY_JOINTS[i])
+        {
+            throw std::runtime_error("H2 action joint_names order does not match SDK motor order");
+        }
     }
 
     std::unordered_set<int> ids;
@@ -172,8 +199,8 @@ void State_RLBase::run()
             policy_invalid = true;
             return;
         }
-        const int motor_id = static_cast<int>(env->robot->data.joint_ids_map[i]);
-        const float default_q = env->robot->data.default_joint_pos[i];
+        const int motor_id = POLICY_MOTOR_IDS[i];
+        const float default_q = POLICY_DEFAULT_Q[i];
         lowcmd->msg_.motor_cmd()[motor_id].q() = default_q + blend * (action[i] - default_q);
     }
 }

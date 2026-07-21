@@ -115,3 +115,10 @@ def test_h2_policy_joint_names_are_present_in_controller():
     source = read(H2_STATE)
     quoted_tokens = set(re.findall(r'"([a-z0-9_]+)"', source))
     assert set(EXPECTED_POLICY_JOINTS) <= quoted_tokens
+
+
+def test_h2_policy_actions_use_sdk_motor_order_not_observation_map():
+    source = read(H2_STATE)
+    assert "POLICY_MOTOR_IDS" in source
+    assert "POLICY_MOTOR_IDS[i]" in source
+    assert "joint_ids_map[i]" not in source.split("void State_RLBase::run()", 1)[1]
