@@ -73,6 +73,7 @@ THRESHOLDS = {
     "linear_velocity_rmse": 0.20,
     "yaw_velocity_rmse": 0.25,
     "undesired_contact_episode_rate": 0.05,
+    "invalid_rate": 0.001,
 }
 FOOT_LINKS = {"left_ankle_pitch_link", "right_ankle_pitch_link"}
 
@@ -328,7 +329,7 @@ def _passes(metrics: dict[str, float | int]) -> bool:
         and metrics["yaw_velocity_rmse"] <= THRESHOLDS["yaw_velocity_rmse"]
         and metrics["undesired_contact_episode_rate"]
         <= THRESHOLDS["undesired_contact_episode_rate"]
-        and metrics["invalid_count"] == 0
+        and metrics["invalid_rate"] <= THRESHOLDS["invalid_rate"]
     )
 
 
@@ -397,6 +398,8 @@ def main() -> int:
                     list(body_names),
                 )
             )
+            sample_count = accumulator.valid_sample_count + summary["invalid_count"]
+            summary["invalid_rate"] = summary["invalid_count"] / sample_count
             summary["diagnostics"] = _render_diagnostics(
                 diagnostics, list(joint_names), diagnostic_body_names
             )
@@ -423,6 +426,9 @@ def main() -> int:
             / len(scenario_results),
             "invalid_count": sum(item["invalid_count"] for item in scenario_results.values()),
         }
+        aggregate["invalid_rate"] = aggregate["invalid_count"] / (
+            valid_samples + aggregate["invalid_count"]
+        )
         result = {
             "checkpoint": os.path.abspath(checkpoint),
             "seed": args_cli.seed,

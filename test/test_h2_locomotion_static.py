@@ -460,6 +460,8 @@ def test_h2_evaluator_reports_invalid_breakdown():
         '"undesired_contact_by_body"',
     ):
         assert key in source
+    assert '"invalid_rate": 0.001' in source
+    assert 'metrics["invalid_rate"] <= THRESHOLDS["invalid_rate"]' in source
 
 
 def test_h2_evaluator_scenario_reset_stays_in_inference_mode():
