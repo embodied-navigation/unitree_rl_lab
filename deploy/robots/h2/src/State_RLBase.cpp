@@ -143,7 +143,13 @@ State_RLBase::State_RLBase(int state_mode, std::string state_string)
         std::make_shared<unitree::BaseArticulation<LowState_t::SharedPtr>>(FSMState::lowstate)
     );
     validate_policy_contract(env.get());
-    env->alg = std::make_unique<isaaclab::OrtRunner>(policy_dir / "exported" / "policy.onnx");
+    auto runner = std::make_unique<isaaclab::OrtRunner>(policy_dir / "exported" / "policy.onnx");
+    if (runner->total_input_size() != EXPECTED_OBSERVATION_DIM ||
+        runner->output_size() != EXPECTED_ACTION_DIM)
+    {
+        throw std::runtime_error("H2 ONNX shape must be 56 inputs and 15 outputs");
+    }
+    env->alg = std::move(runner);
 
     registered_checks.emplace_back(
         std::make_pair(

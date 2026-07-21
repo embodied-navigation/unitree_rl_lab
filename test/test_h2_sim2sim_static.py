@@ -17,6 +17,7 @@ H2_TYPES = H2_DEPLOY_ROOT / "include/Types.h"
 H2_STATE = H2_DEPLOY_ROOT / "src/State_RLBase.cpp"
 H2_CONFIG = H2_DEPLOY_ROOT / "config/config.yaml"
 PARAM_HEADER = SUBMODULE_ROOT / "deploy/include/param.h"
+ALGORITHMS_HEADER = SUBMODULE_ROOT / "deploy/include/isaaclab/algorithms/algorithms.h"
 GITIGNORE = SUBMODULE_ROOT / ".gitignore"
 
 EXPECTED_POLICY_JOINTS = [
@@ -97,6 +98,11 @@ def test_h2_policy_contract_is_checked_at_runtime():
         "0.02",
     ):
         assert marker in source
+    assert "total_input_size()" in source
+    assert "output_size()" in source
+    runner_source = read(ALGORITHMS_HEADER)
+    assert "size_t total_input_size() const" in runner_source
+    assert "size_t output_size() const" in runner_source
 
 
 def test_h2_cli_contract():
