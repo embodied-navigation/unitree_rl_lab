@@ -449,6 +449,19 @@ def test_h2_evaluator_prints_traceback_before_error_summary():
     assert traceback_index < error_index
 
 
+def test_h2_evaluator_reports_invalid_breakdown():
+    source = H2_EVALUATOR.read_text(encoding="utf-8")
+
+    for key in (
+        '"invalid_action_count"',
+        '"invalid_contact_count"',
+        '"joint_limit_violation_count"',
+        '"joint_limit_violation_by_joint"',
+        '"undesired_contact_by_body"',
+    ):
+        assert key in source
+
+
 def test_h2_evaluator_scenario_reset_stays_in_inference_mode():
     tree = parse_python(H2_EVALUATOR)
     evaluate_scenario = next(

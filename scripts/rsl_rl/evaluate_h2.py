@@ -94,11 +94,14 @@ def _set_fixed_command(manager_env, commands: torch.Tensor) -> None:
     manager_env.command_manager.get_term("base_velocity").vel_command_b[:] = commands
 
 
-def _undesired_contact(manager_env, body_ids: list[int]) -> tuple[torch.Tensor, torch.Tensor]:
+def _undesired_contact(
+    manager_env, body_ids: list[int]
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     forces = manager_env.scene["contact_forces"].data.net_forces_w_history[:, :, body_ids, :]
     invalid = ~torch.isfinite(forces).flatten(1).all(dim=1)
-    contact = torch.linalg.vector_norm(forces, dim=-1).amax(dim=(1, 2)) > 1.0
-    return contact, invalid
+    body_contact = torch.linalg.vector_norm(forces, dim=-1).amax(dim=1) > 1.0
+    contact = body_contact.any(dim=1)
+    return contact, invalid, body_contact
 
 
 class _PreResetStateCapture:
@@ -123,6 +126,11 @@ class _PreResetStateCapture:
         self.joint_positions = torch.zeros_like(robot.data.joint_pos)
         self.undesired_contact = torch.zeros_like(self.captured_mask)
         self.invalid_contact = torch.zeros_like(self.captured_mask)
+        self.undesired_contact_by_body = torch.zeros(
+            (manager_env.num_envs, len(body_ids)),
+            dtype=torch.bool,
+            device=manager_env.device,
+        )
 
     def begin_step(self) -> None:
         self.captured_mask[:] = False
@@ -136,12 +144,17 @@ class _PreResetStateCapture:
                 (robot.data.root_lin_vel_b[:, :2], robot.data.root_ang_vel_b[:, 2:3]),
                 dim=1,
             )
-            contact, invalid_contact = _undesired_contact(manager_env, self._body_ids)
+            contact, invalid_contact, contact_by_body = _undesired_contact(
+                manager_env, self._body_ids
+            )
             self.captured_mask[reset_env_ids] = True
             self.measured_velocity[reset_env_ids] = measured[reset_env_ids]
             self.joint_positions[reset_env_ids] = robot.data.joint_pos[reset_env_ids]
             self.undesired_contact[reset_env_ids] = contact[reset_env_ids]
             self.invalid_contact[reset_env_ids] = invalid_contact[reset_env_ids]
+            self.undesired_contact_by_body[reset_env_ids] = contact_by_body[
+                reset_env_ids
+            ]
             return self._original_reset_idx(reset_env_ids)
 
         manager_env._reset_idx = reset_with_capture
@@ -151,7 +164,9 @@ class _PreResetStateCapture:
         manager_env._reset_idx = self._original_reset_idx
 
 
-def _evaluate_scenario(env, policy, name: str, duration: float, body_ids: list[int]):
+def _evaluate_scenario(
+    env, policy, name: str, duration: float, body_ids: list[int], body_names: list[str]
+):
     manager_env = env.unwrapped
     commands = _scenario_commands(name, manager_env.num_envs, manager_env.device)
     with torch.inference_mode():
@@ -168,6 +183,18 @@ def _evaluate_scenario(env, policy, name: str, duration: float, body_ids: list[i
 
     active = torch.ones(manager_env.num_envs, dtype=torch.bool, device=manager_env.device)
     accumulator = H2EvaluationAccumulator(manager_env.num_envs, device=manager_env.device)
+    robot = manager_env.scene["robot"]
+    diagnostics = {
+        "invalid_action_count": torch.zeros((), dtype=torch.int64, device=manager_env.device),
+        "invalid_contact_count": torch.zeros((), dtype=torch.int64, device=manager_env.device),
+        "joint_limit_violation_count": torch.zeros((), dtype=torch.int64, device=manager_env.device),
+        "joint_limit_violation_by_joint": torch.zeros(
+            len(robot.joint_names), dtype=torch.int64, device=manager_env.device
+        ),
+        "undesired_contact_by_body": torch.zeros(
+            len(body_names), dtype=torch.bool, device=manager_env.device
+        ),
+    }
     num_steps = max(1, math.ceil(duration / manager_env.step_dt))
     capture = _PreResetStateCapture(manager_env, body_ids)
     capture.install()
@@ -189,7 +216,6 @@ def _evaluate_scenario(env, policy, name: str, duration: float, body_ids: list[i
                 state_sample_mask = sample_active & (
                     ~terminated | capture.captured_mask
                 )
-                robot = manager_env.scene["robot"]
                 measured = torch.cat(
                     (
                         robot.data.root_lin_vel_b[:, :2],
@@ -197,7 +223,7 @@ def _evaluate_scenario(env, policy, name: str, duration: float, body_ids: list[i
                     ),
                     dim=1,
                 )
-                sensor_contact, invalid_contact = _undesired_contact(
+                sensor_contact, invalid_contact, contact_by_body = _undesired_contact(
                     manager_env, body_ids
                 )
                 measured[capture.captured_mask] = capture.measured_velocity[
@@ -213,19 +239,39 @@ def _evaluate_scenario(env, policy, name: str, duration: float, body_ids: list[i
                 invalid_contact[capture.captured_mask] = capture.invalid_contact[
                     capture.captured_mask
                 ]
+                contact_by_body[capture.captured_mask] = (
+                    capture.undesired_contact_by_body[capture.captured_mask]
+                )
                 # A 1e-6 rad tolerance avoids classifying round-off at an inclusive
                 # soft limit as a violation while still catching meaningful excess.
                 soft_limits = robot.data.soft_joint_pos_limits
                 finite_joints = torch.isfinite(joint_positions).all(
                     dim=1
                 ) & torch.isfinite(soft_limits).flatten(1).all(dim=1)
-                invalid_joint_limits = ~finite_joints | (
+                joint_limit_violations = (
                     (joint_positions < soft_limits[..., 0] - 1.0e-6)
                     | (joint_positions > soft_limits[..., 1] + 1.0e-6)
-                ).any(dim=1)
+                )
+                invalid_joint_limits = ~finite_joints | joint_limit_violations.any(dim=1)
                 invalid_action = ~torch.isfinite(actions).flatten(1).all(dim=1)
                 invalid_state = invalid_contact | invalid_joint_limits
                 invalid = invalid_action | (state_sample_mask & invalid_state)
+                eligible_state = sample_active & state_sample_mask
+                diagnostics["invalid_action_count"] += (
+                    sample_active & invalid_action
+                ).sum()
+                diagnostics["invalid_contact_count"] += (
+                    eligible_state & invalid_contact
+                ).sum()
+                diagnostics["joint_limit_violation_count"] += (
+                    eligible_state & invalid_joint_limits
+                ).sum()
+                diagnostics["joint_limit_violation_by_joint"] += (
+                    eligible_state.unsqueeze(1) & joint_limit_violations
+                ).sum(dim=0)
+                diagnostics["undesired_contact_by_body"] |= (
+                    sample_active.unsqueeze(1) & contact_by_body
+                ).any(dim=0)
                 accumulator.update(
                     command_velocity=commands,
                     measured_velocity=measured,
@@ -246,7 +292,33 @@ def _evaluate_scenario(env, policy, name: str, duration: float, body_ids: list[i
     finally:
         capture.restore()
 
-    return accumulator, accumulator.summary()
+    return accumulator, accumulator.summary(), diagnostics, robot.joint_names, body_names
+
+
+def _render_diagnostics(diagnostics, joint_names: list[str], body_names: list[str]) -> dict:
+    return {
+        "invalid_action_count": int(diagnostics["invalid_action_count"].item()),
+        "invalid_contact_count": int(diagnostics["invalid_contact_count"].item()),
+        "joint_limit_violation_count": int(
+            diagnostics["joint_limit_violation_count"].item()
+        ),
+        "joint_limit_violation_by_joint": {
+            joint_name: int(count)
+            for joint_name, count in zip(
+                joint_names,
+                diagnostics["joint_limit_violation_by_joint"].tolist(),
+            )
+            if count
+        },
+        "undesired_contact_by_body": [
+            body_name
+            for body_name, had_contact in zip(
+                body_names,
+                diagnostics["undesired_contact_by_body"].tolist(),
+            )
+            if had_contact
+        ],
+    }
 
 
 def _passes(metrics: dict[str, float | int]) -> bool:
@@ -315,8 +387,18 @@ def main() -> int:
         scenario_results = {}
         accumulators = []
         for name in SCENARIOS:
-            accumulator, summary = _evaluate_scenario(
-                env, policy, name, args_cli.duration, body_ids
+            accumulator, summary, diagnostics, joint_names, diagnostic_body_names = (
+                _evaluate_scenario(
+                    env,
+                    policy,
+                    name,
+                    args_cli.duration,
+                    body_ids,
+                    list(body_names),
+                )
+            )
+            summary["diagnostics"] = _render_diagnostics(
+                diagnostics, list(joint_names), diagnostic_body_names
             )
             accumulators.append(accumulator)
             scenario_results[name] = summary
