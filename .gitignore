@@ -70,6 +70,8 @@ datasets
 *.mtl
 *.STL
 **/env.yaml
+/deploy/robots/h2/config/policy/velocity/exported/
+/deploy/robots/h2/config/policy/velocity/params/deploy.yaml
 
 # Mimic
 *.npz
