@@ -92,6 +92,18 @@ public:
         return action;
     }
 
+    size_t total_input_size() const
+    {
+        size_t total = 0;
+        for (const size_t size : input_sizes) total += size;
+        return total;
+    }
+
+    size_t output_size() const
+    {
+        return action.size();
+    }
+
 private:
     Ort::Env env;
     Ort::SessionOptions session_options;

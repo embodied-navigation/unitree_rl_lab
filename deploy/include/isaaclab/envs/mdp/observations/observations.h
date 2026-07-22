@@ -110,6 +110,9 @@ REGISTER_OBSERVATION(last_action)
 
 REGISTER_OBSERVATION(velocity_commands)
 {
+    if (env->velocity_command_override.size() == 3) {
+        return env->velocity_command_override;
+    }
     std::vector<float> obs(3);
     auto & joystick = env->robot->data.joystick;
 

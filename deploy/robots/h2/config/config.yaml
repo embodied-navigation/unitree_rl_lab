@@ -1,0 +1,47 @@
+DDS:
+  domain_id: 1
+  interface: lo
+
+Sim2Sim:
+  command_ramp_rate: [0.5, 0.5, 0.8]
+  scenarios:
+    - {name: stand, duration: 30.0, command: [0.0, 0.0, 0.0]}
+    - {name: forward, duration: 10.0, command: [0.3, 0.0, 0.0]}
+    - {name: backward, duration: 10.0, command: [-0.2, 0.0, 0.0]}
+    - {name: left, duration: 10.0, command: [0.0, 0.15, 0.0]}
+    - {name: right, duration: 10.0, command: [0.0, -0.15, 0.0]}
+    - {name: yaw_left, duration: 10.0, command: [0.0, 0.0, 0.3]}
+    - {name: yaw_right, duration: 10.0, command: [0.0, 0.0, -0.3]}
+    - {name: stop, duration: 10.0, command: [0.0, 0.0, 0.0]}
+
+FSM:
+  _:
+    Passive:
+      id: 1
+    FixStand:
+      id: 2
+    Velocity:
+      id: 3
+      type: RLBase
+
+  Passive:
+    transitions:
+      FixStand: LT + up.on_pressed
+    mode: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    kd: [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 1, 1, 1, 1, 1]
+
+  FixStand:
+    transitions:
+      Passive: LT + B.on_pressed
+      Velocity: RB + X.on_pressed
+    kp: [150, 150, 150, 200, 40, 40, 150, 150, 150, 200, 40, 40, 100, 100, 100, 40, 40, 40, 40, 20, 20, 20, 40, 40, 40, 40, 20, 20, 20, 20, 20]
+    kd: [4, 4, 4, 5, 2, 2, 4, 4, 4, 5, 2, 2, 4, 4, 4, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 1, 1, 1, 1, 1]
+    ts: [0, 3]
+    qs:
+      - []
+      - [-0.15, 0, 0, 0.30, 0, -0.15, -0.15, 0, 0, 0.30, 0, -0.15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+  Velocity:
+    transitions:
+      Passive: LT + B.on_pressed
+    policy_dir: config/policy/velocity

@@ -138,6 +138,44 @@ cmake .. && make
 
 Installing the [unitree_mujoco](https://github.com/unitreerobotics/unitree_mujoco?tab=readme-ov-file#installation).
 
+#### H2
+
+The root `legged_rl` workspace includes a pinned `modules/unitree_mujoco` fork with the official 31-motor H2 MJCF. Link MuJoCo 3.3.6 and build both processes:
+
+```bash
+ln -s ~/.mujoco/mujoco-3.3.6 ../unitree_mujoco/simulate/mujoco
+cmake -S ../unitree_mujoco/simulate -B ../unitree_mujoco/simulate/build
+cmake --build ../unitree_mujoco/simulate/build -j4
+cmake -S deploy/robots/h2 -B deploy/robots/h2/build
+cmake --build deploy/robots/h2/build -j4
+```
+
+Export `policy.onnx` and `params/deploy.yaml` from the Isaac Lab training server, then place them in this ignored runtime directory:
+
+```text
+deploy/robots/h2/config/policy/velocity/exported/policy.onnx
+deploy/robots/h2/config/policy/velocity/params/deploy.yaml
+```
+
+For the reproducible eight-scenario regression, create one output directory and start the controller before the simulator:
+
+```bash
+RUN_DIR=/absolute/path/to/legged_rl/artifacts/h2_sim2sim/<timestamp>
+mkdir -p "$RUN_DIR"
+
+# terminal A
+deploy/robots/h2/build/h2_ctrl \
+  --domain 1 --network lo --input scripted --output-dir "$RUN_DIR" --log
+
+# terminal B, from the root workspace
+modules/unitree_mujoco/simulate/build/unitree_mujoco \
+  --metrics-output "$RUN_DIR"
+```
+
+The controller performs `Passive -> FixStand -> Velocity`, runs a 30-second zero-velocity stand followed by seven 10-second forward/backward/lateral/yaw/stop scenarios, and writes `metrics.json` plus `timeseries.csv`. MuJoCo writes `contacts.csv`. For joystick debugging, keep automatic elastic-band release disabled and use MuJoCo keys `7`/`8` to adjust support and `9` to release it manually.
+
+For joystick visualization, start `h2_ctrl` with `--input joystick`, enable the joystick in `unitree_mujoco/simulate/config.yaml`, then use `L2 + Up`, `R1 + X`, and `L2 + B` for FixStand, policy, and Passive. Sim2Sim defaults to DDS domain 1 and `lo`; domain 0 is rejected unless `--allow-real` is explicitly supplied. Do not use that override without separate real-robot authorization and safety preparation.
+
 - Set the `robot` at `/simulate/config.yaml` to g1
 - Set `domain_id` to 0
 - Set `enable_elastic_hand` to 1

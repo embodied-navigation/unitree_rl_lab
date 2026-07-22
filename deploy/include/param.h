@@ -130,6 +130,10 @@ inline po::variables_map helper(int argc, char** argv)
         ("version,v", "show version")
         ("log", "record log file")
         ("network,n", po::value<std::string>()->default_value(""), "dds network interface")
+        ("domain,d", po::value<int>()->default_value(-1), "dds domain id")
+        ("input", po::value<std::string>()->default_value("joystick"), "joystick or scripted input")
+        ("output-dir", po::value<std::string>()->default_value(""), "sim2sim output directory")
+        ("allow-real", po::bool_switch()->default_value(false), "allow DDS domain 0 for real robot")
         ;
 
     po::variables_map vm;
