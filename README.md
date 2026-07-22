@@ -172,7 +172,7 @@ modules/unitree_mujoco/simulate/build/unitree_mujoco \
   --metrics-output "$RUN_DIR"
 ```
 
-The controller performs `Passive -> FixStand -> Velocity`, runs stand/forward/backward/lateral/yaw/stop commands, and writes `metrics.json` plus `timeseries.csv`. MuJoCo writes `contacts.csv`. The elastic band is released four simulation seconds after the first non-zero controller stiffness is detected.
+The controller performs `Passive -> FixStand -> Velocity`, runs a 30-second zero-velocity stand followed by seven 10-second forward/backward/lateral/yaw/stop scenarios, and writes `metrics.json` plus `timeseries.csv`. MuJoCo writes `contacts.csv`. For joystick debugging, keep automatic elastic-band release disabled and use MuJoCo keys `7`/`8` to adjust support and `9` to release it manually.
 
 For joystick visualization, start `h2_ctrl` with `--input joystick`, enable the joystick in `unitree_mujoco/simulate/config.yaml`, then use `L2 + Up`, `R1 + X`, and `L2 + B` for FixStand, policy, and Passive. Sim2Sim defaults to DDS domain 1 and `lo`; domain 0 is rejected unless `--allow-real` is explicitly supplied. Do not use that override without separate real-robot authorization and safety preparation.
 

@@ -107,7 +107,7 @@ def test_h2_scripted_scenarios_match_acceptance_sequence():
         "stand", "forward", "backward", "left", "right",
         "yaw_left", "yaw_right", "stop",
     ]
-    assert [item["duration"] for item in scenarios] == [10.0] * 8
+    assert [item["duration"] for item in scenarios] == [30.0] + [10.0] * 7
     assert [item["command"] for item in scenarios] == [
         [0.0, 0.0, 0.0], [0.3, 0.0, 0.0], [-0.2, 0.0, 0.0],
         [0.0, 0.15, 0.0], [0.0, -0.15, 0.0],
@@ -165,3 +165,11 @@ def test_h2_policy_actions_use_sdk_motor_order_not_observation_map():
     assert "POLICY_MOTOR_IDS" in source
     assert "POLICY_MOTOR_IDS[i]" in source
     assert "joint_ids_map[i]" not in source.split("void State_RLBase::run()", 1)[1]
+
+
+def test_scripted_hard_limits_are_recorded_without_stopping_policy():
+    source = read(H2_STATE)
+    assert 'reason.rfind("hard_limit_", 0) == 0' in source
+    assert "record_nonfatal_failure(reason)" in source
+    assert "if (metrics.enabled && is_hard_limit)" in source
+    assert 'record_nonfatal_failure("bad_orientation")' in source

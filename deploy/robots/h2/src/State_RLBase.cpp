@@ -140,12 +140,25 @@ void finalize_metrics(bool passed, const std::string& reason)
 {
     if (!metrics.enabled || metrics.finalized) return;
     metrics.finalized = true;
-    metrics.passed = passed;
-    metrics.failure_reason = reason;
+    if (!passed || metrics.failure_reason.empty())
+    {
+        metrics.passed = passed;
+        metrics.failure_reason = reason;
+    }
     if (metrics.csv.is_open()) metrics.csv.flush();
     write_metrics_json();
     spdlog::info("H2 sim2sim metrics finalized: passed={}, reason='{}', output={}",
-                 passed, reason, metrics.output_dir.string());
+                 metrics.passed, metrics.failure_reason, metrics.output_dir.string());
+}
+
+void record_nonfatal_failure(const std::string& reason)
+{
+    if (!metrics.enabled || !metrics.failure_reason.empty()) return;
+    metrics.passed = false;
+    metrics.failure_reason = reason;
+    spdlog::warn(
+        "H2 scripted Sim2Sim acceptance failure: {}; continuing policy output", reason
+    );
 }
 
 void initialize_metrics()
@@ -373,7 +386,15 @@ State_RLBase::State_RLBase(int state_mode, std::string state_string)
 
     registered_checks.emplace_back(
         std::make_pair(
-            [&]() -> bool { return isaaclab::mdp::bad_orientation(env.get(), 1.0); },
+            [&]() -> bool {
+                const bool bad_orientation = isaaclab::mdp::bad_orientation(env.get(), 1.0);
+                if (metrics.enabled && bad_orientation)
+                {
+                    record_nonfatal_failure("bad_orientation");
+                    return false;
+                }
+                return bad_orientation;
+            },
             FSMStringMap.right.at("Passive")
         )
     );
@@ -387,6 +408,12 @@ State_RLBase::State_RLBase(int state_mode, std::string state_string)
                     reason = code == 1 ? "processed_action_dimension" : "non_finite_policy_action";
                 }
                 if (reason.empty()) return false;
+                const bool is_hard_limit = reason.rfind("hard_limit_", 0) == 0;
+                if (metrics.enabled && is_hard_limit)
+                {
+                    record_nonfatal_failure(reason);
+                    return false;
+                }
                 spdlog::error("H2 safety check failed: {}; returning to Passive", reason);
                 finalize_metrics(false, reason);
                 return true;
