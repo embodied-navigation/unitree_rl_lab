@@ -203,8 +203,46 @@ def test_h2_articulation_contract():
     assert "def resolve_workspace_asset" in source
     assert "UNITREE_H2_CFG" in source
     assert "H2_simple.urdf" in source
-    for group in ("H2_HIP", "H2_KNEE", "H2_ANKLE", "H2_WAIST"):
-        assert f'"{group}"' in source
+    tree = parse_python(UNITREE_CFG)
+    assignment = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
+    )
+    actuator_node = next(
+        keyword.value for keyword in assignment.value.keywords if keyword.arg == "actuators"
+    )
+    actuators = {}
+    for key, value in zip(actuator_node.keys, actuator_node.values):
+        actuators[ast.literal_eval(key)] = {
+            keyword.arg: ast.literal_eval(keyword.value) for keyword in value.keywords
+        }
+    assert actuators == {
+        "H2_HIP": {
+            "joint_names_expr": [".*_hip_.*"], "effort_limit": 360.0,
+            "velocity_limit": 20.0, "stiffness": 150.0, "damping": 2.0, "armature": 0.01,
+        },
+        "H2_KNEE": {
+            "joint_names_expr": [".*_knee_joint"], "effort_limit": 360.0,
+            "velocity_limit": 20.0, "stiffness": 250.0, "damping": 2.0, "armature": 0.01,
+        },
+        "H2_ANKLE_ROLL": {
+            "joint_names_expr": [".*_ankle_roll_joint"], "effort_limit": 19.0,
+            "velocity_limit": 28.61, "stiffness": 60.0, "damping": 0.3, "armature": 0.01,
+        },
+        "H2_ANKLE_PITCH": {
+            "joint_names_expr": [".*_ankle_pitch_joint"], "effort_limit": 66.88,
+            "velocity_limit": 28.61, "stiffness": 90.0, "damping": 0.1, "armature": 0.01,
+        },
+        "H2_WAIST_YAW": {
+            "joint_names_expr": ["waist_yaw_joint"], "effort_limit": 120.0,
+            "velocity_limit": 28.375, "stiffness": 200.0, "damping": 2.5, "armature": 0.01,
+        },
+        "H2_WAIST_ROLL_PITCH": {
+            "joint_names_expr": ["waist_(roll|pitch)_joint"], "effort_limit": 180.0,
+            "velocity_limit": 28.375, "stiffness": 200.0, "damping": 5.0, "armature": 0.01,
+        },
+    }
 
 
 def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
