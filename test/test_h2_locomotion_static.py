@@ -50,9 +50,21 @@ EXPECTED_FIXED_POSE = {
 }
 
 EXPECTED_DEFAULT_JOINT_POS = {
-    ".*_hip_pitch_joint": -0.15,
-    ".*_knee_joint": 0.30,
-    ".*_ankle_pitch_joint": -0.15,
+    "left_hip_pitch_joint": 0.065,
+    "left_hip_roll_joint": 0.09,
+    "left_hip_yaw_joint": 0.30,
+    "left_knee_joint": 0.09,
+    "left_ankle_roll_joint": -0.02,
+    "left_ankle_pitch_joint": 0.04,
+    "right_hip_pitch_joint": 0.065,
+    "right_hip_roll_joint": -0.09,
+    "right_hip_yaw_joint": -0.30,
+    "right_knee_joint": 0.09,
+    "right_ankle_roll_joint": 0.02,
+    "right_ankle_pitch_joint": 0.04,
+    "waist_yaw_joint": 0.0,
+    "waist_roll_joint": 0.0,
+    "waist_pitch_joint": 0.08,
 }
 
 
