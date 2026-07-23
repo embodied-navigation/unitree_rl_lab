@@ -12,7 +12,9 @@ import pytest
 SUBMODULE_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = SUBMODULE_ROOT.parents[1]
 PACKAGE_ROOT = SUBMODULE_ROOT / "source/unitree_rl_lab/unitree_rl_lab"
-H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
+H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_stand.urdf"
+H2_SIMPLE_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
+H2_FULL_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2.urdf"
 H2_ENV_CFG = PACKAGE_ROOT / "tasks/locomotion/robots/h2/velocity_env_cfg.py"
 H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
 UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
@@ -28,9 +30,82 @@ EXPECTED_JOINTS = [
     "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
 ]
 
+EXPECTED_FIXED_POSE = {
+    "left_shoulder_pitch_joint": 0.0,
+    "left_shoulder_roll_joint": 0.4,
+    "left_shoulder_yaw_joint": -0.4,
+    "left_elbow_joint": 1.1,
+    "left_wrist_roll_joint": 0.0,
+    "left_wrist_pitch_joint": 0.0,
+    "left_wrist_yaw_joint": 0.0,
+    "right_shoulder_pitch_joint": 0.0,
+    "right_shoulder_roll_joint": -0.4,
+    "right_shoulder_yaw_joint": 0.4,
+    "right_elbow_joint": 1.1,
+    "right_wrist_roll_joint": 0.0,
+    "right_wrist_pitch_joint": 0.0,
+    "right_wrist_yaw_joint": 0.0,
+    "head_pitch_joint": 0.0,
+    "head_yaw_joint": 0.0,
+}
+
+EXPECTED_DEFAULT_JOINT_POS = {
+    "left_hip_pitch_joint": 0.065,
+    "left_hip_roll_joint": 0.09,
+    "left_hip_yaw_joint": 0.30,
+    "left_knee_joint": 0.09,
+    "left_ankle_roll_joint": -0.02,
+    "left_ankle_pitch_joint": 0.04,
+    "right_hip_pitch_joint": 0.065,
+    "right_hip_roll_joint": -0.09,
+    "right_hip_yaw_joint": -0.30,
+    "right_knee_joint": 0.09,
+    "right_ankle_roll_joint": 0.02,
+    "right_ankle_pitch_joint": 0.04,
+    "waist_yaw_joint": 0.0,
+    "waist_roll_joint": 0.0,
+    "waist_pitch_joint": 0.08,
+}
+
 
 def parse_python(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def parse_vector(value: str) -> tuple[float, ...]:
+    return tuple(float(component) for component in value.split())
+
+
+def rpy_matrix(rpy: tuple[float, ...]) -> tuple[tuple[float, ...], ...]:
+    roll, pitch, yaw = rpy
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return (
+        (cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr),
+        (sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr),
+        (-sp, cp * sr, cp * cr),
+    )
+
+
+def axis_angle_matrix(axis: tuple[float, ...], angle: float) -> tuple[tuple[float, ...], ...]:
+    norm = math.sqrt(sum(component * component for component in axis))
+    x, y, z = (component / norm for component in axis)
+    c, s, one_minus_c = math.cos(angle), math.sin(angle), 1.0 - math.cos(angle)
+    return (
+        (c + x * x * one_minus_c, x * y * one_minus_c - z * s, x * z * one_minus_c + y * s),
+        (y * x * one_minus_c + z * s, c + y * y * one_minus_c, y * z * one_minus_c - x * s),
+        (z * x * one_minus_c - y * s, z * y * one_minus_c + x * s, c + z * z * one_minus_c),
+    )
+
+
+def multiply_matrices(
+    left: tuple[tuple[float, ...], ...], right: tuple[tuple[float, ...], ...]
+) -> tuple[tuple[float, ...], ...]:
+    return tuple(
+        tuple(sum(left[row][index] * right[index][column] for index in range(3)) for column in range(3))
+        for row in range(3)
+    )
 
 
 def test_h2_urdf_contract():
@@ -42,6 +117,48 @@ def test_h2_urdf_contract():
     assert movable == EXPECTED_JOINTS
     assert root.find("./link[@name='left_ankle_pitch_link']") is not None
     assert root.find("./link[@name='right_ankle_pitch_link']") is not None
+
+
+def test_h2_stand_preserves_movable_joint_kinematics():
+    simple_root = ET.parse(H2_SIMPLE_URDF).getroot()
+    stand_root = ET.parse(H2_URDF).getroot()
+    for joint_name in EXPECTED_JOINTS:
+        simple = simple_root.find(f"./joint[@name='{joint_name}']")
+        stand = stand_root.find(f"./joint[@name='{joint_name}']")
+        assert simple is not None and stand is not None
+        assert stand.attrib["type"] == simple.attrib["type"]
+        for child_name in ("parent", "child", "origin", "axis", "limit"):
+            simple_child = simple.find(child_name)
+            stand_child = stand.find(child_name)
+            assert simple_child is not None and stand_child is not None
+            assert stand_child.attrib == simple_child.attrib
+
+
+def test_h2_stand_fixed_upper_body_pose_matches_full_urdf():
+    full_root = ET.parse(H2_FULL_URDF).getroot()
+    stand_root = ET.parse(H2_URDF).getroot()
+    for joint_name, joint_position in EXPECTED_FIXED_POSE.items():
+        source = full_root.find(f"./joint[@name='{joint_name}']")
+        stand = stand_root.find(f"./joint[@name='{joint_name}']")
+        assert source is not None and stand is not None
+        assert stand.attrib["type"] == "fixed"
+        assert stand.find("axis") is None
+        assert stand.find("limit") is None
+        assert stand.find("parent").attrib == source.find("parent").attrib
+        assert stand.find("child").attrib == source.find("child").attrib
+
+        source_origin = source.find("origin")
+        stand_origin = stand.find("origin")
+        assert source_origin is not None and stand_origin is not None
+        assert parse_vector(stand_origin.attrib["xyz"]) == pytest.approx(
+            parse_vector(source_origin.attrib["xyz"]), abs=1.0e-9
+        )
+        source_rotation = rpy_matrix(parse_vector(source_origin.attrib["rpy"]))
+        joint_rotation = axis_angle_matrix(parse_vector(source.find("axis").attrib["xyz"]), joint_position)
+        expected_rotation = multiply_matrices(source_rotation, joint_rotation)
+        actual_rotation = rpy_matrix(parse_vector(stand_origin.attrib["rpy"]))
+        for actual_row, expected_row in zip(actual_rotation, expected_rotation):
+            assert actual_row == pytest.approx(expected_row, abs=1.0e-8)
 
 
 def test_h2_python_files_exist_and_parse():
@@ -202,7 +319,7 @@ def test_h2_articulation_contract():
     source = UNITREE_CFG.read_text(encoding="utf-8")
     assert "def resolve_workspace_asset" in source
     assert "UNITREE_H2_CFG" in source
-    assert "H2_simple.urdf" in source
+    assert 'H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")' in source
     tree = parse_python(UNITREE_CFG)
     assignment = next(
         node for node in tree.body
@@ -220,27 +337,27 @@ def test_h2_articulation_contract():
     assert actuators == {
         "H2_HIP": {
             "joint_names_expr": [".*_hip_.*"], "effort_limit": 360.0,
-            "velocity_limit": 20.0, "stiffness": 150.0, "damping": 2.0, "armature": 0.01,
+            "velocity_limit": 20.0, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
         "H2_KNEE": {
             "joint_names_expr": [".*_knee_joint"], "effort_limit": 360.0,
-            "velocity_limit": 20.0, "stiffness": 250.0, "damping": 2.0, "armature": 0.01,
+            "velocity_limit": 20.0, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
         "H2_ANKLE_ROLL": {
             "joint_names_expr": [".*_ankle_roll_joint"], "effort_limit": 19.0,
-            "velocity_limit": 28.61, "stiffness": 60.0, "damping": 0.3, "armature": 0.01,
+            "velocity_limit": 28.61, "stiffness": 60.0, "damping": 3.0, "armature": 0.01,
         },
         "H2_ANKLE_PITCH": {
             "joint_names_expr": [".*_ankle_pitch_joint"], "effort_limit": 66.88,
-            "velocity_limit": 28.61, "stiffness": 90.0, "damping": 0.1, "armature": 0.01,
+            "velocity_limit": 28.61, "stiffness": 60.0, "damping": 3.0, "armature": 0.01,
         },
         "H2_WAIST_YAW": {
             "joint_names_expr": ["waist_yaw_joint"], "effort_limit": 120.0,
-            "velocity_limit": 28.375, "stiffness": 200.0, "damping": 2.5, "armature": 0.01,
+            "velocity_limit": 28.375, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
         "H2_WAIST_ROLL_PITCH": {
             "joint_names_expr": ["waist_(roll|pitch)_joint"], "effort_limit": 180.0,
-            "velocity_limit": 28.375, "stiffness": 200.0, "damping": 5.0, "armature": 0.01,
+            "velocity_limit": 28.375, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
     }
 
@@ -253,11 +370,15 @@ def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
         and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
     )
     init_state = next(keyword.value for keyword in assignment.value.keywords if keyword.arg == "init_state")
+    position = next(keyword.value for keyword in init_state.keywords if keyword.arg == "pos")
     joint_pos = next(keyword.value for keyword in init_state.keywords if keyword.arg == "joint_pos")
-    patterns = {ast.literal_eval(key) for key in joint_pos.keys}
-    specific_patterns = {".*_hip_pitch_joint", ".*_knee_joint", ".*_ankle_pitch_joint"}
-    assert specific_patterns <= patterns
-    assert ".*" not in patterns
+    assert ast.literal_eval(position) == (0.0, 0.0, 0.97)
+    positions = {
+        ast.literal_eval(key): ast.literal_eval(value)
+        for key, value in zip(joint_pos.keys, joint_pos.values)
+    }
+    assert positions == EXPECTED_DEFAULT_JOINT_POS
+    assert ".*" not in positions
 
 
 def test_h2_evaluation_accumulator_uses_active_valid_samples_and_episode_masks():
