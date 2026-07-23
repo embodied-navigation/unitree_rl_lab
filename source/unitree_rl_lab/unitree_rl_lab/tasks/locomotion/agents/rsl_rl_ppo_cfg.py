@@ -43,3 +43,11 @@ class H2PPORunnerCfg(BasePPORunnerCfg):
     save_interval = 100
     experiment_name = "h2_velocity"
     seed = 42
+    clip_actions = 1.0
+    policy = RslRlPpoActorCriticCfg(
+        init_noise_std=1.0,
+        noise_std_type="log",
+        actor_hidden_dims=[512, 256, 128],
+        critic_hidden_dims=[512, 256, 128],
+        activation="elu",
+    )

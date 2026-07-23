@@ -205,6 +205,7 @@ def test_h2_registration_and_runner_contract():
         if isinstance(node, ast.Assign)
         for target in node.targets
         if isinstance(target, ast.Name)
+        and target.id != "policy"
     }
     assert assignments == {
         "num_steps_per_env": 24,
@@ -212,6 +213,23 @@ def test_h2_registration_and_runner_contract():
         "save_interval": 100,
         "experiment_name": "h2_velocity",
         "seed": 42,
+        "clip_actions": 1.0,
+    }
+    policy_assignment = next(
+        node for node in runner_cfg.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "policy" for target in node.targets)
+    )
+    policy_keywords = {
+        keyword.arg: ast.literal_eval(keyword.value)
+        for keyword in policy_assignment.value.keywords
+    }
+    assert policy_keywords == {
+        "init_noise_std": 1.0,
+        "noise_std_type": "log",
+        "actor_hidden_dims": [512, 256, 128],
+        "critic_hidden_dims": [512, 256, 128],
+        "activation": "elu",
     }
 
 
