@@ -20,8 +20,8 @@ from unitree_rl_lab.assets.robots import unitree_actuators
 
 UNITREE_MODEL_DIR = "path/to/unitree_model"  # Replace with the actual path to your unitree_model directory
 UNITREE_ROS_DIR = "path/to/unitree_ros"  # Replace with the actual path to your unitree_ros package
-# H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_simple.urdf")
-H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")
+H2_15DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")
+H2_29DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2.urdf")
 
 
 def resolve_workspace_asset(relative_path: Path) -> str:
@@ -34,7 +34,79 @@ def resolve_workspace_asset(relative_path: Path) -> str:
     return str(source.parent / "_missing_legged_rl_workspace" / relative_path)
 
 
-H2_URDF_PATH = resolve_workspace_asset(H2_URDF_RELATIVE_PATH)
+H2_15DOF_URDF_PATH = resolve_workspace_asset(H2_15DOF_URDF_RELATIVE_PATH)
+H2_29DOF_URDF_PATH = resolve_workspace_asset(H2_29DOF_URDF_RELATIVE_PATH)
+
+# Backward compatibility for the original 15-DoF H2 task.
+H2_URDF_RELATIVE_PATH = H2_15DOF_URDF_RELATIVE_PATH
+H2_URDF_PATH = H2_15DOF_URDF_PATH
+
+H2_31DOF_URDF_JOINTS = [
+    "left_hip_pitch_joint",
+    "left_hip_roll_joint",
+    "left_hip_yaw_joint",
+    "left_knee_joint",
+    "left_ankle_roll_joint",
+    "left_ankle_pitch_joint",
+    "right_hip_pitch_joint",
+    "right_hip_roll_joint",
+    "right_hip_yaw_joint",
+    "right_knee_joint",
+    "right_ankle_roll_joint",
+    "right_ankle_pitch_joint",
+    "waist_yaw_joint",
+    "waist_roll_joint",
+    "waist_pitch_joint",
+    "head_pitch_joint",
+    "head_yaw_joint",
+    "left_shoulder_pitch_joint",
+    "left_shoulder_roll_joint",
+    "left_shoulder_yaw_joint",
+    "left_elbow_joint",
+    "left_wrist_roll_joint",
+    "left_wrist_pitch_joint",
+    "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint",
+    "right_shoulder_roll_joint",
+    "right_shoulder_yaw_joint",
+    "right_elbow_joint",
+    "right_wrist_roll_joint",
+    "right_wrist_pitch_joint",
+    "right_wrist_yaw_joint",
+]
+H2_31DOF_SDK_JOINTS = [
+    "left_hip_pitch_joint",
+    "left_hip_roll_joint",
+    "left_hip_yaw_joint",
+    "left_knee_joint",
+    "left_ankle_roll_joint",
+    "left_ankle_pitch_joint",
+    "right_hip_pitch_joint",
+    "right_hip_roll_joint",
+    "right_hip_yaw_joint",
+    "right_knee_joint",
+    "right_ankle_roll_joint",
+    "right_ankle_pitch_joint",
+    "waist_yaw_joint",
+    "waist_roll_joint",
+    "waist_pitch_joint",
+    "left_shoulder_pitch_joint",
+    "left_shoulder_roll_joint",
+    "left_shoulder_yaw_joint",
+    "left_elbow_joint",
+    "left_wrist_roll_joint",
+    "left_wrist_pitch_joint",
+    "left_wrist_yaw_joint",
+    "right_shoulder_pitch_joint",
+    "right_shoulder_roll_joint",
+    "right_shoulder_yaw_joint",
+    "right_elbow_joint",
+    "right_wrist_roll_joint",
+    "right_wrist_pitch_joint",
+    "right_wrist_yaw_joint",
+    "head_pitch_joint",
+    "head_yaw_joint",
+]
 
 
 @configclass
@@ -311,9 +383,9 @@ UNITREE_H1_CFG = UnitreeArticulationCfg(
     ],
 )
 
-UNITREE_H2_CFG = UnitreeArticulationCfg(
+UNITREE_H2_15DOF_CFG = UnitreeArticulationCfg(
     spawn=UnitreeUrdfFileCfg(
-        asset_path=H2_URDF_PATH,
+        asset_path=H2_15DOF_URDF_PATH,
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 1.05),
@@ -403,6 +475,152 @@ UNITREE_H2_CFG = UnitreeArticulationCfg(
         "waist_yaw_joint",
         "waist_roll_joint",
         "waist_pitch_joint",
+    ],
+)
+
+UNITREE_H2_CFG = UNITREE_H2_15DOF_CFG
+
+UNITREE_H2_29DOF_CFG = UnitreeArticulationCfg(
+    spawn=UnitreeUrdfFileCfg(
+        asset_path=H2_29DOF_URDF_PATH,
+    ),
+    init_state=ArticulationCfg.InitialStateCfg(
+        pos=(0.0, 0.0, 1.05),
+        joint_pos={
+            ".*_hip_pitch_joint": -0.15,
+            ".*_knee_joint": 0.30,
+            ".*_ankle_pitch_joint": -0.20,
+            "left_shoulder_roll_joint": 0.40,
+            "right_shoulder_roll_joint": -0.40,
+            "left_shoulder_yaw_joint": -0.40,
+            "right_shoulder_yaw_joint": 0.40,
+            ".*_elbow_joint": 1.10,
+            "head_(pitch|yaw)_joint": 0.0,
+        },
+        joint_vel={".*": 0.0},
+    ),
+    actuators={
+        "H2_HIP": IdealPDActuatorCfg(
+            joint_names_expr=[".*_hip_.*"],
+            effort_limit=360.0,
+            velocity_limit=20.0,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+        "H2_KNEE": IdealPDActuatorCfg(
+            joint_names_expr=[".*_knee_joint"],
+            effort_limit=360.0,
+            velocity_limit=20.0,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+        "H2_ANKLE_ROLL": IdealPDActuatorCfg(
+            joint_names_expr=[".*_ankle_roll_joint"],
+            effort_limit=19.0,
+            velocity_limit=28.61,
+            stiffness=60.0,
+            damping=3.0,
+            armature=0.01,
+        ),
+        "H2_ANKLE_PITCH": IdealPDActuatorCfg(
+            joint_names_expr=[".*_ankle_pitch_joint"],
+            effort_limit=66.88,
+            velocity_limit=28.61,
+            stiffness=60.0,
+            damping=3.0,
+            armature=0.01,
+        ),
+        "H2_WAIST_YAW": IdealPDActuatorCfg(
+            joint_names_expr=["waist_yaw_joint"],
+            effort_limit=120.0,
+            velocity_limit=28.375,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+        "H2_WAIST_ROLL_PITCH": IdealPDActuatorCfg(
+            joint_names_expr=["waist_(roll|pitch)_joint"],
+            effort_limit=180.0,
+            velocity_limit=28.375,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+        "H2_SHOULDER_PITCH": IdealPDActuatorCfg(
+            joint_names_expr=[".*_shoulder_pitch_joint"],
+            effort_limit=130.0,
+            velocity_limit=21.9,
+            stiffness=80.0,
+            damping=3.0,
+            armature=0.01,
+        ),
+        "H2_SHOULDER_ROLL_YAW": IdealPDActuatorCfg(
+            joint_names_expr=[".*_shoulder_(roll|yaw)_joint"],
+            effort_limit=60.0,
+            velocity_limit=18.7,
+            stiffness=60.0,
+            damping=2.0,
+            armature=0.01,
+        ),
+        "H2_ELBOW_WRIST_ROLL": IdealPDActuatorCfg(
+            joint_names_expr=[".*_(elbow|wrist_roll)_joint"],
+            effort_limit=60.0,
+            velocity_limit=18.7,
+            stiffness=40.0,
+            damping=2.0,
+            armature=0.01,
+        ),
+        "H2_WRIST_PITCH_YAW": IdealPDActuatorCfg(
+            joint_names_expr=[".*_wrist_(pitch|yaw)_joint"],
+            effort_limit=10.0,
+            velocity_limit=37.7,
+            stiffness=20.0,
+            damping=1.0,
+            armature=0.01,
+        ),
+        "H2_HEAD": IdealPDActuatorCfg(
+            joint_names_expr=["head_(pitch|yaw)_joint"],
+            effort_limit=50.0,
+            velocity_limit=10.0,
+            stiffness=40.0,
+            damping=4.0,
+            armature=0.01,
+        ),
+    },
+    joint_sdk_names=[
+        "left_hip_pitch_joint",
+        "left_hip_roll_joint",
+        "left_hip_yaw_joint",
+        "left_knee_joint",
+        "left_ankle_roll_joint",
+        "left_ankle_pitch_joint",
+        "right_hip_pitch_joint",
+        "right_hip_roll_joint",
+        "right_hip_yaw_joint",
+        "right_knee_joint",
+        "right_ankle_roll_joint",
+        "right_ankle_pitch_joint",
+        "waist_yaw_joint",
+        "waist_roll_joint",
+        "waist_pitch_joint",
+        "left_shoulder_pitch_joint",
+        "left_shoulder_roll_joint",
+        "left_shoulder_yaw_joint",
+        "left_elbow_joint",
+        "left_wrist_roll_joint",
+        "left_wrist_pitch_joint",
+        "left_wrist_yaw_joint",
+        "right_shoulder_pitch_joint",
+        "right_shoulder_roll_joint",
+        "right_shoulder_yaw_joint",
+        "right_elbow_joint",
+        "right_wrist_roll_joint",
+        "right_wrist_pitch_joint",
+        "right_wrist_yaw_joint",
+        "head_pitch_joint",
+        "head_yaw_joint",
     ],
 )
 

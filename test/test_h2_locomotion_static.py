@@ -3,8 +3,9 @@ from __future__ import annotations
 import ast
 import importlib.util
 import math
-from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -76,6 +77,30 @@ EXPECTED_DEFAULT_JOINT_POS = {
 
 def parse_python(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def assignment_value(tree: ast.Module, name: str) -> ast.expr:
+    return next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
+    )
+
+
+def call_keyword(call: ast.Call, name: str) -> ast.expr:
+    return next(keyword.value for keyword in call.keywords if keyword.arg == name)
+
+
+def actuator_cfgs(articulation: ast.Call) -> dict[str, dict[str, object]]:
+    actuator_node = call_keyword(articulation, "actuators")
+    assert isinstance(actuator_node, ast.Dict)
+    return {
+        ast.literal_eval(key): {
+            keyword.arg: ast.literal_eval(keyword.value) for keyword in value.keywords
+        }
+        for key, value in zip(actuator_node.keys, actuator_node.values)
+    }
 
 
 def movable_joint_names(path: Path) -> list[str]:
@@ -389,24 +414,34 @@ def test_h2_reward_curriculum_and_play_contract():
 
 
 def test_h2_articulation_contract():
-    source = UNITREE_CFG.read_text(encoding="utf-8")
-    assert "def resolve_workspace_asset" in source
-    assert "UNITREE_H2_CFG" in source
-    assert 'H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")' in source
     tree = parse_python(UNITREE_CFG)
-    assignment = next(
-        node for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
+    path_calls = {
+        name: assignment_value(tree, name)
+        for name in ("H2_15DOF_URDF_RELATIVE_PATH", "H2_29DOF_URDF_RELATIVE_PATH")
+    }
+    assert {
+        name: Path(ast.literal_eval(call.args[0])) for name, call in path_calls.items()
+    } == {
+        "H2_15DOF_URDF_RELATIVE_PATH": Path("assets/urdf/h2_description/H2_stand.urdf"),
+        "H2_29DOF_URDF_RELATIVE_PATH": Path("assets/urdf/h2_description/H2.urdf"),
+    }
+    assert ast.unparse(assignment_value(tree, "H2_15DOF_URDF_PATH")) == (
+        "resolve_workspace_asset(H2_15DOF_URDF_RELATIVE_PATH)"
     )
-    actuator_node = next(
-        keyword.value for keyword in assignment.value.keywords if keyword.arg == "actuators"
+    assert ast.unparse(assignment_value(tree, "H2_29DOF_URDF_PATH")) == (
+        "resolve_workspace_asset(H2_29DOF_URDF_RELATIVE_PATH)"
     )
-    actuators = {}
-    for key, value in zip(actuator_node.keys, actuator_node.values):
-        actuators[ast.literal_eval(key)] = {
-            keyword.arg: ast.literal_eval(keyword.value) for keyword in value.keywords
-        }
+    assert ast.unparse(assignment_value(tree, "H2_URDF_RELATIVE_PATH")) == (
+        "H2_15DOF_URDF_RELATIVE_PATH"
+    )
+    assert ast.unparse(assignment_value(tree, "H2_URDF_PATH")) == "H2_15DOF_URDF_PATH"
+    assert ast.unparse(assignment_value(tree, "UNITREE_H2_CFG")) == "UNITREE_H2_15DOF_CFG"
+
+    articulation = assignment_value(tree, "UNITREE_H2_15DOF_CFG")
+    assert isinstance(articulation, ast.Call)
+    spawn = call_keyword(articulation, "spawn")
+    assert ast.unparse(call_keyword(spawn, "asset_path")) == "H2_15DOF_URDF_PATH"
+    actuators = actuator_cfgs(articulation)
     assert actuators == {
         "H2_HIP": {
             "joint_names_expr": [".*_hip_.*"], "effort_limit": 360.0,
@@ -435,23 +470,89 @@ def test_h2_articulation_contract():
     }
 
 
-def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
+def test_h2_29dof_articulation_pose_sdk_order_and_actuator_limits():
     tree = parse_python(UNITREE_CFG)
-    assignment = next(
-        node for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
-    )
-    init_state = next(keyword.value for keyword in assignment.value.keywords if keyword.arg == "init_state")
-    position = next(keyword.value for keyword in init_state.keywords if keyword.arg == "pos")
-    joint_pos = next(keyword.value for keyword in init_state.keywords if keyword.arg == "joint_pos")
-    assert ast.literal_eval(position) == (0.0, 0.0, 1.05)
+    assert ast.literal_eval(assignment_value(tree, "H2_31DOF_URDF_JOINTS")) == H2_31DOF_URDF_JOINTS
+    assert ast.literal_eval(assignment_value(tree, "H2_31DOF_SDK_JOINTS")) == H2_31DOF_SDK_JOINTS
+
+    articulation = assignment_value(tree, "UNITREE_H2_29DOF_CFG")
+    assert isinstance(articulation, ast.Call)
+    spawn = call_keyword(articulation, "spawn")
+    assert ast.unparse(call_keyword(spawn, "asset_path")) == "H2_29DOF_URDF_PATH"
+    init_state = call_keyword(articulation, "init_state")
+    assert ast.literal_eval(call_keyword(init_state, "pos")) == (0.0, 0.0, 1.05)
+    assert ast.literal_eval(call_keyword(init_state, "joint_vel")) == {".*": 0.0}
+    joint_pos = call_keyword(init_state, "joint_pos")
     positions = {
         ast.literal_eval(key): ast.literal_eval(value)
         for key, value in zip(joint_pos.keys, joint_pos.values)
     }
-    assert positions == EXPECTED_DEFAULT_JOINT_POS
+    assert positions == {
+        **EXPECTED_DEFAULT_JOINT_POS,
+        "left_shoulder_roll_joint": 0.40,
+        "right_shoulder_roll_joint": -0.40,
+        "left_shoulder_yaw_joint": -0.40,
+        "right_shoulder_yaw_joint": 0.40,
+        ".*_elbow_joint": 1.10,
+        "head_(pitch|yaw)_joint": 0.0,
+    }
     assert ".*" not in positions
+    assert ast.literal_eval(call_keyword(articulation, "joint_sdk_names")) == H2_31DOF_SDK_JOINTS
+
+    expected_upper_actuators = {
+        "H2_SHOULDER_PITCH": {
+            "joint_names_expr": [".*_shoulder_pitch_joint"], "effort_limit": 130.0,
+            "velocity_limit": 21.9, "stiffness": 80.0, "damping": 3.0, "armature": 0.01,
+        },
+        "H2_SHOULDER_ROLL_YAW": {
+            "joint_names_expr": [".*_shoulder_(roll|yaw)_joint"], "effort_limit": 60.0,
+            "velocity_limit": 18.7, "stiffness": 60.0, "damping": 2.0, "armature": 0.01,
+        },
+        "H2_ELBOW_WRIST_ROLL": {
+            "joint_names_expr": [".*_(elbow|wrist_roll)_joint"], "effort_limit": 60.0,
+            "velocity_limit": 18.7, "stiffness": 40.0, "damping": 2.0, "armature": 0.01,
+        },
+        "H2_WRIST_PITCH_YAW": {
+            "joint_names_expr": [".*_wrist_(pitch|yaw)_joint"], "effort_limit": 10.0,
+            "velocity_limit": 37.7, "stiffness": 20.0, "damping": 1.0, "armature": 0.01,
+        },
+        "H2_HEAD": {
+            "joint_names_expr": ["head_(pitch|yaw)_joint"], "effort_limit": 50.0,
+            "velocity_limit": 10.0, "stiffness": 40.0, "damping": 4.0, "armature": 0.01,
+        },
+    }
+    actuators = actuator_cfgs(articulation)
+    lower_actuator_names = {
+        "H2_HIP", "H2_KNEE", "H2_ANKLE_ROLL", "H2_ANKLE_PITCH",
+        "H2_WAIST_YAW", "H2_WAIST_ROLL_PITCH",
+    }
+    assert set(actuators) == {
+        "H2_HIP", "H2_KNEE", "H2_ANKLE_ROLL", "H2_ANKLE_PITCH",
+        "H2_WAIST_YAW", "H2_WAIST_ROLL_PITCH", *expected_upper_actuators,
+    }
+    fifteen_dof_actuators = actuator_cfgs(assignment_value(tree, "UNITREE_H2_15DOF_CFG"))
+    assert {name: actuators[name] for name in lower_actuator_names} == fifteen_dof_actuators
+    for name, expected in expected_upper_actuators.items():
+        assert actuators[name] == expected
+
+    urdf_root = ET.parse(H2_FULL_URDF).getroot()
+    urdf_limits = {
+        joint.attrib["name"]: {
+            key: float(joint.find("limit").attrib[key]) for key in ("effort", "velocity")
+        }
+        for joint in urdf_root.findall("joint")
+        if joint.attrib["type"] != "fixed"
+    }
+    matches = {joint: [] for joint in H2_31DOF_URDF_JOINTS}
+    for actuator_name, actuator in actuators.items():
+        assert actuator["armature"] == 0.01
+        for expression in actuator["joint_names_expr"]:
+            for joint_name in matches:
+                if re.fullmatch(expression, joint_name):
+                    matches[joint_name].append(actuator_name)
+                    assert actuator["effort_limit"] <= urdf_limits[joint_name]["effort"]
+                    assert actuator["velocity_limit"] <= urdf_limits[joint_name]["velocity"]
+    assert all(len(actuator_names) == 1 for actuator_names in matches.values()), matches
 
 
 def test_h2_evaluation_accumulator_uses_active_valid_samples_and_episode_masks():
