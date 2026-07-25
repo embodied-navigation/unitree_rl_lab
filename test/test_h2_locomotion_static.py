@@ -16,7 +16,6 @@ PACKAGE_ROOT = SUBMODULE_ROOT / "source/unitree_rl_lab/unitree_rl_lab"
 H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_stand.urdf"
 H2_SIMPLE_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
 H2_FULL_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2.urdf"
-H2_ENV_CFG = PACKAGE_ROOT / "tasks/locomotion/robots/h2/velocity_env_cfg.py"
 H2_15DOF_ENV_CFG = (
     PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_15dof/velocity_env_cfg.py"
 )
@@ -24,6 +23,9 @@ H2_29DOF_ENV_CFG = (
     PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_29dof/velocity_env_cfg.py"
 )
 H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
+H2_15DOF_REGISTRY = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_15dof/__init__.py"
+)
 UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
 PPO_CFG = PACKAGE_ROOT / "tasks/locomotion/agents/rsl_rl_ppo_cfg.py"
 H2_EVALUATION = PACKAGE_ROOT / "tasks/locomotion/robots/h2/evaluation.py"
@@ -236,7 +238,7 @@ def test_h2_stand_fixed_upper_body_pose_matches_full_urdf():
 
 
 def test_h2_python_files_exist_and_parse():
-    for path in (H2_ENV_CFG, H2_REGISTRY, UNITREE_CFG, PPO_CFG):
+    for path in (H2_15DOF_ENV_CFG, H2_15DOF_REGISTRY, H2_REGISTRY, UNITREE_CFG, PPO_CFG):
         assert path.is_file(), path
         parse_python(path)
 
@@ -259,64 +261,121 @@ def test_h2_action_dimensions_and_order_are_explicit():
 
 
 def test_h2_registration_and_runner_contract():
-    registry = H2_REGISTRY.read_text(encoding="utf-8")
-    assert 'id="Unitree-H2-Velocity"' in registry
+    root_registry = parse_python(H2_REGISTRY)
+    imports = [
+        alias.name
+        for node in root_registry.body
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    ]
+    assert imports == ["h2_15dof"]
 
-    registry_tree = parse_python(H2_REGISTRY)
+    registry_tree = parse_python(H2_15DOF_REGISTRY)
+    register_helper = next(
+        node
+        for node in registry_tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_register"
+    )
     register_call = next(
-        node.value for node in registry_tree.body
+        node.value
+        for node in register_helper.body
         if isinstance(node, ast.Expr)
         and isinstance(node.value, ast.Call)
         and isinstance(node.value.func, ast.Attribute)
         and node.value.func.attr == "register"
     )
     register_keywords = {keyword.arg: keyword.value for keyword in register_call.keywords}
+    assert ast.unparse(register_keywords["id"]) == "task_id"
     registry_kwargs = register_keywords["kwargs"]
-    runner_entry_point = next(
-        value for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
-        if ast.literal_eval(key) == "rsl_rl_cfg_entry_point"
-    )
-    assert ast.literal_eval(runner_entry_point) == (
-        "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:H2PPORunnerCfg"
-    )
+    kwargs = {
+        ast.literal_eval(key): ast.literal_eval(value)
+        for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
+    }
+    assert kwargs == {
+        "env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_15dof.velocity_env_cfg:"
+            "RobotEnvCfg"
+        ),
+        "play_env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_15dof.velocity_env_cfg:"
+            "RobotPlayEnvCfg"
+        ),
+        "rsl_rl_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:"
+            "H2_15DOFPPORunnerCfg"
+        ),
+    }
+    registered_ids = [
+        ast.literal_eval(node.value.args[0])
+        for node in registry_tree.body
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "_register"
+    ]
+    assert registered_ids == ["Unitree-H2-15dof-Velocity", "Unitree-H2-Velocity"]
 
     tree = parse_python(PPO_CFG)
-    runner_cfg = next(
-        node for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "H2PPORunnerCfg"
-    )
-    assert [base.id for base in runner_cfg.bases if isinstance(base, ast.Name)] == ["BasePPORunnerCfg"]
-    assert [
-        decorator.id for decorator in runner_cfg.decorator_list
-        if isinstance(decorator, ast.Name)
-    ] == ["configclass"]
-    assignments = {
-        target.id: ast.literal_eval(node.value)
-        for node in runner_cfg.body
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-        and target.id != "policy"
+    expected_runners = {
+        "H2_15DOFPPORunnerCfg": {
+            "num_steps_per_env": 24,
+            "max_iterations": 30000,
+            "save_interval": 100,
+            "experiment_name": "h2_15dof_velocity",
+        },
+        "H2_29DOFPPORunnerCfg": {
+            "num_steps_per_env": 24,
+            "max_iterations": 5000,
+            "save_interval": 100,
+            "experiment_name": "h2_29dof_velocity",
+        },
     }
-    assert assignments == {
-        "num_steps_per_env": 24,
-        "max_iterations": 30000,
-        "save_interval": 100,
-        "experiment_name": "h2_velocity",
-    }
-    assert not any(
-        isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id in {"policy", "algorithm", "clip_actions"}
-            for target in node.targets
+    for class_name, expected_assignments in expected_runners.items():
+        runner_cfg = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == class_name
         )
-        for node in runner_cfg.body
-    )
+        assert [base.id for base in runner_cfg.bases if isinstance(base, ast.Name)] == [
+            "BasePPORunnerCfg"
+        ]
+        assert [
+            decorator.id
+            for decorator in runner_cfg.decorator_list
+            if isinstance(decorator, ast.Name)
+        ] == ["configclass"]
+        assignments = {
+            target.id: ast.literal_eval(node.value)
+            for node in runner_cfg.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        assert assignments == expected_assignments
+        assert not any(
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id in {"policy", "algorithm", "clip_actions"}
+                for target in node.targets
+            )
+            for node in runner_cfg.body
+        )
+
+    compatibility_alias = assignment_value(tree, "H2PPORunnerCfg")
+    assert ast.unparse(compatibility_alias) == "H2_15DOFPPORunnerCfg"
 
 
 def test_h2_environment_contract():
-    source = H2_ENV_CFG.read_text(encoding="utf-8")
-    tree = parse_python(H2_ENV_CFG)
+    source = H2_15DOF_ENV_CFG.read_text(encoding="utf-8")
+    tree = parse_python(H2_15DOF_ENV_CFG)
+    assert (
+        "from unitree_rl_lab.assets.robots.unitree import "
+        "H2_15DOF_URDF_PATH, UNITREE_H2_15DOF_CFG as ROBOT_CFG"
+    ) in source
+    assert "asset_path = Path(H2_15DOF_URDF_PATH).resolve()" in source
+    assert '"Unitree-H2-15dof-Velocity asset not found at "' in source
+    assert "from the complete legged_rl workspace." in source
     actions_cfg = next(
         node for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name == "ActionsCfg"
@@ -397,7 +456,7 @@ def test_h2_environment_contract():
 
 
 def test_h2_reward_curriculum_and_play_contract():
-    source = H2_ENV_CFG.read_text(encoding="utf-8")
+    source = H2_15DOF_ENV_CFG.read_text(encoding="utf-8")
 
     assert "track_lin_vel_xy = RewTerm(" in source
     assert "track_ang_vel_z = RewTerm(" in source

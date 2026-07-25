@@ -19,7 +19,7 @@ from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR, ISAACLAB_NUCLEUS_DIR
 from isaaclab.utils.noise import AdditiveUniformNoiseCfg as Unoise
 
-from unitree_rl_lab.assets.robots.unitree import H2_URDF_PATH, UNITREE_H2_CFG as ROBOT_CFG
+from unitree_rl_lab.assets.robots.unitree import H2_15DOF_URDF_PATH, UNITREE_H2_15DOF_CFG as ROBOT_CFG
 from unitree_rl_lab.tasks.locomotion import mdp
 
 FLAT_TERRAIN_CFG = terrain_gen.TerrainGeneratorCfg(
@@ -370,10 +370,11 @@ class RobotEnvCfg(ManagerBasedRLEnvCfg):
     curriculum: CurriculumCfg = CurriculumCfg()
 
     def __post_init__(self):
-        if not Path(H2_URDF_PATH).is_file():
+        asset_path = Path(H2_15DOF_URDF_PATH).resolve()
+        if not asset_path.is_file():
             raise FileNotFoundError(
-                "H2 asset not found at "
-                f"{H2_URDF_PATH}. Run Unitree-H2-Velocity from the complete legged_rl workspace."
+                "Unitree-H2-15dof-Velocity asset not found at "
+                f"{asset_path}. Run Unitree-H2-15dof-Velocity from the complete legged_rl workspace."
             )
 
         self.decimation = 4
