@@ -990,6 +990,71 @@ def test_h2_upper_body_diagnostics_device_backend_accepts_tensors():
     assert diagnostics.summary()["mean_abs_joint_power"] == pytest.approx(20.0 / 3.0)
 
 
+def test_h2_upper_body_diagnostics_saturation_boundary_is_inclusive():
+    spec = importlib.util.spec_from_file_location("h2_upper_body_boundary", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2, 3],
+        action_limits=[1.0, 1.0, 2.0, 2.0],
+    )
+    diagnostics.update(
+        joint_velocity=[[0.0] * 4],
+        joint_position=[[0.0] * 4],
+        actions=[[0.98, 0.979999, -1.96, -1.959999]],
+        joint_effort=[[0.0] * 4],
+        active_mask=[True],
+    )
+    assert diagnostics.summary()["action_saturation_rate"] == pytest.approx(0.5)
+
+
+def test_h2_joint_index_mapping_handles_interleaved_and_shuffled_robot_order():
+    spec = importlib.util.spec_from_file_location("h2_joint_mapping", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    urdf_order = H2_LEG_WAIST_JOINTS + H2_HEAD_JOINTS + H2_ARM_JOINTS
+    controlled = module.resolve_joint_indices(urdf_order, H2_29DOF_ACTION_JOINTS)
+    heads = module.resolve_joint_indices(urdf_order, H2_HEAD_JOINTS)
+    assert [urdf_order[index] for index in controlled] == H2_29DOF_ACTION_JOINTS
+    assert controlled == list(range(15)) + list(range(17, 31))
+    assert heads == [15, 16]
+
+    shuffled_order = urdf_order[::2] + urdf_order[1::2]
+    shuffled_controlled = module.resolve_joint_indices(
+        shuffled_order, H2_29DOF_ACTION_JOINTS
+    )
+    shuffled_heads = module.resolve_joint_indices(shuffled_order, H2_HEAD_JOINTS)
+    assert [
+        shuffled_order[index] for index in shuffled_controlled
+    ] == H2_29DOF_ACTION_JOINTS
+    assert [shuffled_order[index] for index in shuffled_heads] == H2_HEAD_JOINTS
+
+
+def test_h2_joint_index_mapping_rejects_missing_and_duplicate_names():
+    spec = importlib.util.spec_from_file_location("h2_joint_mapping_errors", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    with pytest.raises(ValueError, match="missing robot joint names"):
+        module.resolve_joint_indices(["left_elbow_joint"], H2_HEAD_JOINTS)
+    with pytest.raises(ValueError, match="duplicate robot joint names"):
+        module.resolve_joint_indices(
+            ["head_pitch_joint", "head_pitch_joint"], ["head_pitch_joint"]
+        )
+    with pytest.raises(ValueError, match="duplicate expected joint names"):
+        module.resolve_joint_indices(
+            H2_HEAD_JOINTS, ["head_pitch_joint", "head_pitch_joint"]
+        )
+
+
 def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert H2_EVALUATOR.is_file(), H2_EVALUATOR
     source = H2_EVALUATOR.read_text(encoding="utf-8")
@@ -1044,7 +1109,7 @@ def test_h2_evaluator_upper_body_diagnostics_are_29dof_only_and_name_mapped():
     source = H2_EVALUATOR.read_text(encoding="utf-8")
     assert "H2UpperBodyDiagnostics" in source
     assert 'args_cli.task == "Unitree-H2-29dof-Velocity"' in source
-    assert "robot.joint_names.index(joint_name)" in source
+    assert source.count("resolve_joint_indices(") == 5
     assert "H2_29DOF_ACTION_JOINTS" in source
     assert "controlled_joint_indices=list(range(29))" not in source
     assert '"upper_body"' in source

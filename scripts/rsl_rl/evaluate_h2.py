@@ -57,6 +57,7 @@ import unitree_rl_lab.tasks  # noqa: F401
 from unitree_rl_lab.tasks.locomotion.robots.h2.evaluation import (
     H2EvaluationAccumulator,
     H2UpperBodyDiagnostics,
+    resolve_joint_indices,
 )
 from unitree_rl_lab.tasks.locomotion.robots.h2.h2_29dof.velocity_env_cfg import (
     H2_29DOF_ACTION_JOINTS,
@@ -211,18 +212,19 @@ def _evaluate_scenario(
     robot = manager_env.scene["robot"]
     upper_body = None
     if args_cli.task == "Unitree-H2-29dof-Velocity":
-        def joint_indices(joint_names):
-            return [robot.joint_names.index(joint_name) for joint_name in joint_names]
-
         # RSL-RL emits normalized JointPositionAction values. Saturation is
         # therefore diagnosed against the unit policy-action bounds, before
         # the action term applies its per-joint physical scale.
         upper_body = H2UpperBodyDiagnostics(
-            shoulder_indices=joint_indices(H2_SHOULDER_JOINTS),
-            elbow_indices=joint_indices(H2_ELBOW_JOINTS),
-            wrist_indices=joint_indices(H2_WRIST_JOINTS),
-            head_indices=joint_indices(H2_HEAD_JOINTS),
-            controlled_joint_indices=joint_indices(H2_29DOF_ACTION_JOINTS),
+            shoulder_indices=resolve_joint_indices(
+                robot.joint_names, H2_SHOULDER_JOINTS
+            ),
+            elbow_indices=resolve_joint_indices(robot.joint_names, H2_ELBOW_JOINTS),
+            wrist_indices=resolve_joint_indices(robot.joint_names, H2_WRIST_JOINTS),
+            head_indices=resolve_joint_indices(robot.joint_names, H2_HEAD_JOINTS),
+            controlled_joint_indices=resolve_joint_indices(
+                robot.joint_names, H2_29DOF_ACTION_JOINTS
+            ),
             action_limits=[1.0] * len(H2_29DOF_ACTION_JOINTS),
             device=manager_env.device,
         )

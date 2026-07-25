@@ -11,6 +11,33 @@ from typing import TypeVar
 ValueT = TypeVar("ValueT")
 
 
+def resolve_joint_indices(
+    robot_joint_names: Sequence[str], expected_joint_names: Sequence[str]
+) -> list[int]:
+    """Map ordered expected names into an arbitrary robot joint ordering."""
+    robot_names = tuple(robot_joint_names)
+    expected_names = tuple(expected_joint_names)
+    duplicate_robot_names = {
+        name for name in robot_names if robot_names.count(name) > 1
+    }
+    duplicate_expected_names = {
+        name for name in expected_names if expected_names.count(name) > 1
+    }
+    if duplicate_robot_names:
+        raise ValueError(
+            f"duplicate robot joint names: {sorted(duplicate_robot_names)}"
+        )
+    if duplicate_expected_names:
+        raise ValueError(
+            f"duplicate expected joint names: {sorted(duplicate_expected_names)}"
+        )
+    name_to_index = {name: index for index, name in enumerate(robot_names)}
+    missing = [name for name in expected_names if name not in name_to_index]
+    if missing:
+        raise ValueError(f"missing robot joint names: {missing}")
+    return [name_to_index[name] for name in expected_names]
+
+
 def _format_summary(
     survival_rate: float,
     linear_squared_error: float,
