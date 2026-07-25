@@ -16,19 +16,37 @@ H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_stand.urdf"
 H2_SIMPLE_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
 H2_FULL_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2.urdf"
 H2_ENV_CFG = PACKAGE_ROOT / "tasks/locomotion/robots/h2/velocity_env_cfg.py"
+H2_15DOF_ENV_CFG = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_15dof/velocity_env_cfg.py"
+)
+H2_29DOF_ENV_CFG = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_29dof/velocity_env_cfg.py"
+)
 H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
 UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
 PPO_CFG = PACKAGE_ROOT / "tasks/locomotion/agents/rsl_rl_ppo_cfg.py"
 H2_EVALUATION = PACKAGE_ROOT / "tasks/locomotion/robots/h2/evaluation.py"
 H2_EVALUATOR = SUBMODULE_ROOT / "scripts/rsl_rl/evaluate_h2.py"
 
-EXPECTED_JOINTS = [
+H2_LEG_WAIST_JOINTS = [
     "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
     "left_knee_joint", "left_ankle_roll_joint", "left_ankle_pitch_joint",
     "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
     "right_knee_joint", "right_ankle_roll_joint", "right_ankle_pitch_joint",
     "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
 ]
+H2_ARM_JOINTS = [
+    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
+    "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint",
+    "left_wrist_yaw_joint", "right_shoulder_pitch_joint", "right_shoulder_roll_joint",
+    "right_shoulder_yaw_joint", "right_elbow_joint", "right_wrist_roll_joint",
+    "right_wrist_pitch_joint", "right_wrist_yaw_joint",
+]
+H2_HEAD_JOINTS = ["head_pitch_joint", "head_yaw_joint"]
+H2_29DOF_ACTION_JOINTS = H2_LEG_WAIST_JOINTS + H2_ARM_JOINTS
+H2_31DOF_URDF_JOINTS = H2_LEG_WAIST_JOINTS + H2_HEAD_JOINTS + H2_ARM_JOINTS
+H2_31DOF_SDK_JOINTS = H2_29DOF_ACTION_JOINTS + H2_HEAD_JOINTS
+EXPECTED_JOINTS = H2_LEG_WAIST_JOINTS
 
 EXPECTED_FIXED_POSE = {
     "left_shoulder_pitch_joint": 0.0,
@@ -58,6 +76,34 @@ EXPECTED_DEFAULT_JOINT_POS = {
 
 def parse_python(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def movable_joint_names(path: Path) -> list[str]:
+    root = ET.parse(path).getroot()
+    return [
+        joint.attrib["name"]
+        for joint in root.findall("joint")
+        if joint.attrib["type"] in {"revolute", "continuous", "prismatic"}
+    ]
+
+
+def action_cfg_keywords(path: Path) -> dict[str, ast.expr]:
+    tree = parse_python(path)
+    actions_cfg = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ActionsCfg"
+    )
+    action_assignment = next(
+        node
+        for node in actions_cfg.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "JointPositionAction"
+            for target in node.targets
+        )
+    )
+    return {keyword.arg: keyword.value for keyword in action_assignment.value.keywords}
 
 
 def parse_vector(value: str) -> tuple[float, ...]:
@@ -98,13 +144,18 @@ def multiply_matrices(
 
 def test_h2_urdf_contract():
     root = ET.parse(H2_URDF).getroot()
-    movable = [
-        joint.attrib["name"] for joint in root.findall("joint")
-        if joint.attrib["type"] in {"revolute", "continuous", "prismatic"}
-    ]
-    assert movable == EXPECTED_JOINTS
+    assert movable_joint_names(H2_URDF) == EXPECTED_JOINTS
     assert root.find("./link[@name='left_ankle_pitch_link']") is not None
     assert root.find("./link[@name='right_ankle_pitch_link']") is not None
+
+
+def test_h2_15_and_29dof_urdf_contracts():
+    assert movable_joint_names(H2_URDF) == H2_LEG_WAIST_JOINTS
+    assert movable_joint_names(H2_FULL_URDF) == H2_31DOF_URDF_JOINTS
+    assert set(H2_31DOF_SDK_JOINTS) == set(H2_31DOF_URDF_JOINTS)
+    assert set(H2_HEAD_JOINTS).isdisjoint(H2_29DOF_ACTION_JOINTS)
+    assert len(H2_29DOF_ACTION_JOINTS) == 29
+    assert len(set(H2_29DOF_ACTION_JOINTS)) == 29
 
 
 def test_h2_stand_preserves_movable_joint_kinematics():
@@ -153,6 +204,23 @@ def test_h2_python_files_exist_and_parse():
     for path in (H2_ENV_CFG, H2_REGISTRY, UNITREE_CFG, PPO_CFG):
         assert path.is_file(), path
         parse_python(path)
+
+
+def test_h2_split_environment_files_exist_and_parse():
+    for path in (H2_15DOF_ENV_CFG, H2_29DOF_ENV_CFG):
+        assert path.is_file(), path
+        parse_python(path)
+
+
+def test_h2_action_dimensions_and_order_are_explicit():
+    for path, expected_joints in (
+        (H2_15DOF_ENV_CFG, H2_LEG_WAIST_JOINTS),
+        (H2_29DOF_ENV_CFG, H2_29DOF_ACTION_JOINTS),
+    ):
+        assert path.is_file(), path
+        keywords = action_cfg_keywords(path)
+        assert ast.literal_eval(keywords["joint_names"]) == expected_joints
+        assert ast.literal_eval(keywords["preserve_order"]) is True
 
 
 def test_h2_registration_and_runner_contract():
