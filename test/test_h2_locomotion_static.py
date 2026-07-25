@@ -92,15 +92,25 @@ def call_keyword(call: ast.Call, name: str) -> ast.expr:
     return next(keyword.value for keyword in call.keywords if keyword.arg == name)
 
 
-def actuator_cfgs(articulation: ast.Call) -> dict[str, dict[str, object]]:
-    actuator_node = call_keyword(articulation, "actuators")
-    assert isinstance(actuator_node, ast.Dict)
+def actuator_dict_cfgs(actuator_node: ast.Dict) -> dict[str, dict[str, object]]:
     return {
         ast.literal_eval(key): {
             keyword.arg: ast.literal_eval(keyword.value) for keyword in value.keywords
         }
         for key, value in zip(actuator_node.keys, actuator_node.values)
+        if key is not None
     }
+
+
+def h2_lower_body_actuator_cfgs(tree: ast.Module) -> dict[str, dict[str, object]]:
+    factory = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_h2_lower_body_actuators"
+    )
+    return_node = next(node for node in factory.body if isinstance(node, ast.Return))
+    assert isinstance(return_node.value, ast.Dict)
+    return actuator_dict_cfgs(return_node.value)
 
 
 def movable_joint_names(path: Path) -> list[str]:
@@ -435,13 +445,20 @@ def test_h2_articulation_contract():
         "H2_15DOF_URDF_RELATIVE_PATH"
     )
     assert ast.unparse(assignment_value(tree, "H2_URDF_PATH")) == "H2_15DOF_URDF_PATH"
-    assert ast.unparse(assignment_value(tree, "UNITREE_H2_CFG")) == "UNITREE_H2_15DOF_CFG"
+    assert ast.unparse(assignment_value(tree, "UNITREE_H2_CFG")) == "UNITREE_H2_15DOF_CFG.copy()"
 
     articulation = assignment_value(tree, "UNITREE_H2_15DOF_CFG")
     assert isinstance(articulation, ast.Call)
     spawn = call_keyword(articulation, "spawn")
     assert ast.unparse(call_keyword(spawn, "asset_path")) == "H2_15DOF_URDF_PATH"
-    actuators = actuator_cfgs(articulation)
+    assert ast.unparse(call_keyword(articulation, "actuators")) == "_h2_lower_body_actuators()"
+    assert ast.unparse(call_keyword(articulation, "joint_sdk_names")) == (
+        "H2_15DOF_SDK_JOINTS.copy()"
+    )
+    assert ast.unparse(assignment_value(tree, "H2_15DOF_SDK_JOINTS")) == (
+        "H2_31DOF_SDK_JOINTS[:15]"
+    )
+    actuators = h2_lower_body_actuator_cfgs(tree)
     assert actuators == {
         "H2_HIP": {
             "joint_names_expr": [".*_hip_.*"], "effort_limit": 360.0,
@@ -497,7 +514,9 @@ def test_h2_29dof_articulation_pose_sdk_order_and_actuator_limits():
         "head_(pitch|yaw)_joint": 0.0,
     }
     assert ".*" not in positions
-    assert ast.literal_eval(call_keyword(articulation, "joint_sdk_names")) == H2_31DOF_SDK_JOINTS
+    assert ast.unparse(call_keyword(articulation, "joint_sdk_names")) == (
+        "H2_31DOF_SDK_JOINTS.copy()"
+    )
 
     expected_upper_actuators = {
         "H2_SHOULDER_PITCH": {
@@ -521,7 +540,14 @@ def test_h2_29dof_articulation_pose_sdk_order_and_actuator_limits():
             "velocity_limit": 10.0, "stiffness": 40.0, "damping": 4.0, "armature": 0.01,
         },
     }
-    actuators = actuator_cfgs(articulation)
+    actuator_node = call_keyword(articulation, "actuators")
+    assert isinstance(actuator_node, ast.Dict)
+    assert sum(
+        key is None and ast.unparse(value) == "_h2_lower_body_actuators()"
+        for key, value in zip(actuator_node.keys, actuator_node.values)
+    ) == 1
+    lower_actuators = h2_lower_body_actuator_cfgs(tree)
+    actuators = {**lower_actuators, **actuator_dict_cfgs(actuator_node)}
     lower_actuator_names = {
         "H2_HIP", "H2_KNEE", "H2_ANKLE_ROLL", "H2_ANKLE_PITCH",
         "H2_WAIST_YAW", "H2_WAIST_ROLL_PITCH",
@@ -530,8 +556,7 @@ def test_h2_29dof_articulation_pose_sdk_order_and_actuator_limits():
         "H2_HIP", "H2_KNEE", "H2_ANKLE_ROLL", "H2_ANKLE_PITCH",
         "H2_WAIST_YAW", "H2_WAIST_ROLL_PITCH", *expected_upper_actuators,
     }
-    fifteen_dof_actuators = actuator_cfgs(assignment_value(tree, "UNITREE_H2_15DOF_CFG"))
-    assert {name: actuators[name] for name in lower_actuator_names} == fifteen_dof_actuators
+    assert {name: actuators[name] for name in lower_actuator_names} == lower_actuators
     for name, expected in expected_upper_actuators.items():
         assert actuators[name] == expected
 

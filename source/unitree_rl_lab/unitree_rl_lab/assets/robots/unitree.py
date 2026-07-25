@@ -107,6 +107,61 @@ H2_31DOF_SDK_JOINTS = [
     "head_pitch_joint",
     "head_yaw_joint",
 ]
+H2_15DOF_SDK_JOINTS = H2_31DOF_SDK_JOINTS[:15]
+
+
+def _h2_lower_body_actuators() -> dict[str, IdealPDActuatorCfg]:
+    """Create an independent set of H2 lower-body and waist actuator configs."""
+    return {
+        "H2_HIP": IdealPDActuatorCfg(
+            joint_names_expr=[".*_hip_.*"],
+            effort_limit=360.0,
+            velocity_limit=20.0,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+        "H2_KNEE": IdealPDActuatorCfg(
+            joint_names_expr=[".*_knee_joint"],
+            effort_limit=360.0,
+            velocity_limit=20.0,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+        "H2_ANKLE_ROLL": IdealPDActuatorCfg(
+            joint_names_expr=[".*_ankle_roll_joint"],
+            effort_limit=19.0,
+            velocity_limit=28.61,
+            stiffness=60.0,
+            damping=3.0,
+            armature=0.01,
+        ),
+        "H2_ANKLE_PITCH": IdealPDActuatorCfg(
+            joint_names_expr=[".*_ankle_pitch_joint"],
+            effort_limit=66.88,
+            velocity_limit=28.61,
+            stiffness=60.0,
+            damping=3.0,
+            armature=0.01,
+        ),
+        "H2_WAIST_YAW": IdealPDActuatorCfg(
+            joint_names_expr=["waist_yaw_joint"],
+            effort_limit=120.0,
+            velocity_limit=28.375,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+        "H2_WAIST_ROLL_PITCH": IdealPDActuatorCfg(
+            joint_names_expr=["waist_(roll|pitch)_joint"],
+            effort_limit=180.0,
+            velocity_limit=28.375,
+            stiffness=300.0,
+            damping=5.0,
+            armature=0.01,
+        ),
+    }
 
 
 @configclass
@@ -397,88 +452,11 @@ UNITREE_H2_15DOF_CFG = UnitreeArticulationCfg(
         },
         joint_vel={".*": 0.0},
     ),
-    # PD gains follow the H2 low-level motor reference. Roll/pitch actuators are
-    # split where their effort limits or gains differ.
-    actuators={
-        "H2_HIP": IdealPDActuatorCfg(
-            joint_names_expr=[".*_hip_.*"],
-            effort_limit=360.0,
-            velocity_limit=20.0,
-            # stiffness=150.0,
-            stiffness=300.0,
-            # damping=2.0,
-            damping=5.0,
-            armature=0.01,
-        ),
-        "H2_KNEE": IdealPDActuatorCfg(
-            joint_names_expr=[".*_knee_joint"],
-            effort_limit=360.0,
-            velocity_limit=20.0,
-            # stiffness=250.0,
-            stiffness=300.0,
-            # damping=2.0,
-            damping=5.0,
-            armature=0.01,
-        ),
-        "H2_ANKLE_ROLL": IdealPDActuatorCfg(
-            joint_names_expr=[".*_ankle_roll_joint"],
-            effort_limit=19.0,
-            velocity_limit=28.61,
-            stiffness=60.0,
-            # damping=0.3,
-            damping=3.0,
-            armature=0.01,
-        ),
-        "H2_ANKLE_PITCH": IdealPDActuatorCfg(
-            joint_names_expr=[".*_ankle_pitch_joint"],
-            effort_limit=66.88,
-            velocity_limit=28.61,
-            # stiffness=90.0,
-            stiffness=60.0,
-            # damping=0.1,
-            damping=3.0,
-            armature=0.01,
-        ),
-        "H2_WAIST_YAW": IdealPDActuatorCfg(
-            joint_names_expr=["waist_yaw_joint"],
-            effort_limit=120.0,
-            velocity_limit=28.375,
-            # stiffness=200.0,
-            stiffness=300.0,
-            # damping=2.5,
-            damping=5.0,
-            armature=0.01,
-        ),
-        "H2_WAIST_ROLL_PITCH": IdealPDActuatorCfg(
-            joint_names_expr=["waist_(roll|pitch)_joint"],
-            effort_limit=180.0,
-            velocity_limit=28.375,
-            # stiffness=200.0,
-            stiffness=300.0,
-            damping=5.0,
-            armature=0.01,
-        ),
-    },
-    joint_sdk_names=[
-        "left_hip_pitch_joint",
-        "left_hip_roll_joint",
-        "left_hip_yaw_joint",
-        "left_knee_joint",
-        "left_ankle_roll_joint",
-        "left_ankle_pitch_joint",
-        "right_hip_pitch_joint",
-        "right_hip_roll_joint",
-        "right_hip_yaw_joint",
-        "right_knee_joint",
-        "right_ankle_roll_joint",
-        "right_ankle_pitch_joint",
-        "waist_yaw_joint",
-        "waist_roll_joint",
-        "waist_pitch_joint",
-    ],
+    actuators=_h2_lower_body_actuators(),
+    joint_sdk_names=H2_15DOF_SDK_JOINTS.copy(),
 )
 
-UNITREE_H2_CFG = UNITREE_H2_15DOF_CFG
+UNITREE_H2_CFG = UNITREE_H2_15DOF_CFG.copy()
 
 UNITREE_H2_29DOF_CFG = UnitreeArticulationCfg(
     spawn=UnitreeUrdfFileCfg(
@@ -500,54 +478,7 @@ UNITREE_H2_29DOF_CFG = UnitreeArticulationCfg(
         joint_vel={".*": 0.0},
     ),
     actuators={
-        "H2_HIP": IdealPDActuatorCfg(
-            joint_names_expr=[".*_hip_.*"],
-            effort_limit=360.0,
-            velocity_limit=20.0,
-            stiffness=300.0,
-            damping=5.0,
-            armature=0.01,
-        ),
-        "H2_KNEE": IdealPDActuatorCfg(
-            joint_names_expr=[".*_knee_joint"],
-            effort_limit=360.0,
-            velocity_limit=20.0,
-            stiffness=300.0,
-            damping=5.0,
-            armature=0.01,
-        ),
-        "H2_ANKLE_ROLL": IdealPDActuatorCfg(
-            joint_names_expr=[".*_ankle_roll_joint"],
-            effort_limit=19.0,
-            velocity_limit=28.61,
-            stiffness=60.0,
-            damping=3.0,
-            armature=0.01,
-        ),
-        "H2_ANKLE_PITCH": IdealPDActuatorCfg(
-            joint_names_expr=[".*_ankle_pitch_joint"],
-            effort_limit=66.88,
-            velocity_limit=28.61,
-            stiffness=60.0,
-            damping=3.0,
-            armature=0.01,
-        ),
-        "H2_WAIST_YAW": IdealPDActuatorCfg(
-            joint_names_expr=["waist_yaw_joint"],
-            effort_limit=120.0,
-            velocity_limit=28.375,
-            stiffness=300.0,
-            damping=5.0,
-            armature=0.01,
-        ),
-        "H2_WAIST_ROLL_PITCH": IdealPDActuatorCfg(
-            joint_names_expr=["waist_(roll|pitch)_joint"],
-            effort_limit=180.0,
-            velocity_limit=28.375,
-            stiffness=300.0,
-            damping=5.0,
-            armature=0.01,
-        ),
+        **_h2_lower_body_actuators(),
         "H2_SHOULDER_PITCH": IdealPDActuatorCfg(
             joint_names_expr=[".*_shoulder_pitch_joint"],
             effort_limit=130.0,
@@ -589,39 +520,7 @@ UNITREE_H2_29DOF_CFG = UnitreeArticulationCfg(
             armature=0.01,
         ),
     },
-    joint_sdk_names=[
-        "left_hip_pitch_joint",
-        "left_hip_roll_joint",
-        "left_hip_yaw_joint",
-        "left_knee_joint",
-        "left_ankle_roll_joint",
-        "left_ankle_pitch_joint",
-        "right_hip_pitch_joint",
-        "right_hip_roll_joint",
-        "right_hip_yaw_joint",
-        "right_knee_joint",
-        "right_ankle_roll_joint",
-        "right_ankle_pitch_joint",
-        "waist_yaw_joint",
-        "waist_roll_joint",
-        "waist_pitch_joint",
-        "left_shoulder_pitch_joint",
-        "left_shoulder_roll_joint",
-        "left_shoulder_yaw_joint",
-        "left_elbow_joint",
-        "left_wrist_roll_joint",
-        "left_wrist_pitch_joint",
-        "left_wrist_yaw_joint",
-        "right_shoulder_pitch_joint",
-        "right_shoulder_roll_joint",
-        "right_shoulder_yaw_joint",
-        "right_elbow_joint",
-        "right_wrist_roll_joint",
-        "right_wrist_pitch_joint",
-        "right_wrist_yaw_joint",
-        "head_pitch_joint",
-        "head_yaw_joint",
-    ],
+    joint_sdk_names=H2_31DOF_SDK_JOINTS.copy(),
 )
 
 UNITREE_G1_23DOF_CFG = UnitreeArticulationCfg(
