@@ -261,3 +261,247 @@ class H2EvaluationAccumulator:
         if self._device_backend:
             return float(self._yaw_squared_error.item())
         return self._yaw_squared_error
+
+
+class H2UpperBodyDiagnostics:
+    """Accumulate diagnostic-only upper-body metrics.
+
+    The device backend keeps all reductions on device until :meth:`summary`,
+    matching :class:`H2EvaluationAccumulator`. Non-finite active scalars are
+    excluded from their corresponding metric and counted in ``invalid_count``.
+    """
+
+    _GROUPS = ("shoulder", "elbow", "wrist")
+
+    def __init__(
+        self,
+        shoulder_indices: Sequence[int],
+        elbow_indices: Sequence[int],
+        wrist_indices: Sequence[int],
+        head_indices: Sequence[int],
+        controlled_joint_indices: Sequence[int],
+        action_limits: Sequence[float],
+        device: str | None = None,
+    ):
+        self._indices = {
+            "shoulder": self._validate_indices(shoulder_indices, "shoulder_indices"),
+            "elbow": self._validate_indices(elbow_indices, "elbow_indices"),
+            "wrist": self._validate_indices(wrist_indices, "wrist_indices"),
+            "head": self._validate_indices(head_indices, "head_indices"),
+            "controlled": self._validate_indices(
+                controlled_joint_indices, "controlled_joint_indices"
+            ),
+        }
+        if any(not self._indices[name] for name in (*self._GROUPS, "head", "controlled")):
+            raise ValueError("diagnostic joint index groups must not be empty")
+        self._action_limits = tuple(float(value) for value in action_limits)
+        if len(self._action_limits) != len(self._indices["controlled"]):
+            raise ValueError("action_limits must match controlled_joint_indices")
+        if not all(math.isfinite(value) and value > 0.0 for value in self._action_limits):
+            raise ValueError("action_limits must be finite and positive")
+        self._required_joint_count = 1 + max(
+            index for indices in self._indices.values() for index in indices
+        )
+        self._device_backend = device is not None
+        if self._device_backend:
+            import torch
+
+            self._torch = torch
+            self._device = device
+            self._action_limits_tensor = torch.as_tensor(
+                self._action_limits, dtype=torch.float64, device=device
+            )
+            self._sums = {
+                name: torch.zeros((), dtype=torch.float64, device=device)
+                for name in (*self._GROUPS, "head", "power", "saturation")
+            }
+            self._counts = {
+                name: torch.zeros((), dtype=torch.int64, device=device)
+                for name in (*self._GROUPS, "head", "power", "saturation")
+            }
+            self._invalid_count = torch.zeros((), dtype=torch.int64, device=device)
+        else:
+            self._sums = {
+                name: 0.0
+                for name in (*self._GROUPS, "head", "power", "saturation")
+            }
+            self._counts = {
+                name: 0 for name in (*self._GROUPS, "head", "power", "saturation")
+            }
+            self._invalid_count = 0
+
+    @staticmethod
+    def _validate_indices(values: Sequence[int], name: str) -> tuple[int, ...]:
+        indices = tuple(int(value) for value in values)
+        if any(index < 0 for index in indices) or len(set(indices)) != len(indices):
+            raise ValueError(f"{name} must contain unique non-negative indices")
+        return indices
+
+    def update(
+        self,
+        joint_velocity,
+        joint_position,
+        actions,
+        joint_effort,
+        active_mask,
+    ) -> None:
+        if self._device_backend:
+            self._update_device(
+                joint_velocity, joint_position, actions, joint_effort, active_mask
+            )
+            return
+        num_envs = len(active_mask)
+        if any(
+            len(values) != num_envs
+            for values in (joint_velocity, joint_position, actions, joint_effort)
+        ):
+            raise ValueError("all inputs must contain one row per environment")
+        for row in range(num_envs):
+            if not bool(active_mask[row]):
+                continue
+            velocity = joint_velocity[row]
+            position = joint_position[row]
+            action = actions[row]
+            effort = joint_effort[row]
+            if (
+                len(velocity) < self._required_joint_count
+                or len(position) < self._required_joint_count
+                or len(effort) < self._required_joint_count
+                or len(action) != len(self._action_limits)
+            ):
+                raise ValueError("diagnostic input rows have incompatible shapes")
+            for name in self._GROUPS:
+                self._accumulate_finite_squares(
+                    name, (velocity[index] for index in self._indices[name])
+                )
+            self._accumulate_finite_squares(
+                "head", (position[index] for index in self._indices["head"])
+            )
+            for value, limit in zip(action, self._action_limits):
+                value = float(value)
+                if math.isfinite(value):
+                    self._sums["saturation"] += abs(value) >= 0.98 * limit
+                    self._counts["saturation"] += 1
+                else:
+                    self._invalid_count += 1
+            for index in self._indices["controlled"]:
+                velocity_value = float(velocity[index])
+                effort_value = float(effort[index])
+                if math.isfinite(velocity_value) and math.isfinite(effort_value):
+                    self._sums["power"] += abs(velocity_value * effort_value)
+                    self._counts["power"] += 1
+                else:
+                    self._invalid_count += 1
+
+    def _accumulate_finite_squares(self, name: str, values) -> None:
+        for value in values:
+            value = float(value)
+            if math.isfinite(value):
+                self._sums[name] += value * value
+                self._counts[name] += 1
+            else:
+                self._invalid_count += 1
+
+    def _update_device(
+        self, joint_velocity, joint_position, actions, joint_effort, active_mask
+    ) -> None:
+        torch = self._torch
+        velocity = torch.as_tensor(joint_velocity, device=self._device)
+        position = torch.as_tensor(joint_position, device=self._device)
+        action = torch.as_tensor(actions, device=self._device)
+        effort = torch.as_tensor(joint_effort, device=self._device)
+        active = torch.as_tensor(active_mask, dtype=torch.bool, device=self._device)
+        if active.ndim != 1:
+            raise ValueError("active_mask must be one-dimensional")
+        num_envs = active.shape[0]
+        tensors = (velocity, position, action, effort)
+        if any(tensor.ndim != 2 or tensor.shape[0] != num_envs for tensor in tensors):
+            raise ValueError("all inputs must contain one row per environment")
+        if (
+            velocity.shape[1] < self._required_joint_count
+            or position.shape[1] < self._required_joint_count
+            or effort.shape[1] < self._required_joint_count
+            or action.shape[1] != len(self._action_limits)
+        ):
+            raise ValueError("diagnostic input rows have incompatible shapes")
+
+        for name in self._GROUPS:
+            values = velocity[:, self._indices[name]]
+            self._accumulate_device_squares(name, values, active)
+        self._accumulate_device_squares(
+            "head", position[:, self._indices["head"]], active
+        )
+        active_scalars = active.unsqueeze(1)
+        finite_action = torch.isfinite(action) & active_scalars
+        self._invalid_count += (active_scalars & ~torch.isfinite(action)).sum()
+        self._sums["saturation"] += (
+            finite_action
+            & (torch.abs(action) >= 0.98 * self._action_limits_tensor)
+        ).sum()
+        self._counts["saturation"] += finite_action.sum()
+
+        controlled_velocity = velocity[:, self._indices["controlled"]]
+        controlled_effort = effort[:, self._indices["controlled"]]
+        finite_power = (
+            torch.isfinite(controlled_velocity)
+            & torch.isfinite(controlled_effort)
+            & active_scalars
+        )
+        self._invalid_count += (
+            active_scalars
+            & (~torch.isfinite(controlled_velocity) | ~torch.isfinite(controlled_effort))
+        ).sum()
+        self._sums["power"] += torch.abs(
+            controlled_velocity * controlled_effort
+        )[finite_power].to(dtype=torch.float64).sum()
+        self._counts["power"] += finite_power.sum()
+
+    def _accumulate_device_squares(self, name: str, values, active) -> None:
+        finite = self._torch.isfinite(values)
+        eligible = active.unsqueeze(1) & finite
+        self._invalid_count += (active.unsqueeze(1) & ~finite).sum()
+        self._sums[name] += (values[eligible].to(dtype=self._torch.float64) ** 2).sum()
+        self._counts[name] += eligible.sum()
+
+    def merge(self, other: H2UpperBodyDiagnostics) -> None:
+        if (
+            self._indices != other._indices
+            or self._action_limits != other._action_limits
+            or self._device_backend != other._device_backend
+        ):
+            raise ValueError("upper-body diagnostic configurations must match")
+        for name in self._sums:
+            self._sums[name] += other._sums[name]
+            self._counts[name] += other._counts[name]
+        self._invalid_count += other._invalid_count
+
+    def summary(self) -> dict[str, float | int]:
+        if self._device_backend:
+            counts = {name: int(value.item()) for name, value in self._counts.items()}
+            sums = {name: float(value.item()) for name, value in self._sums.items()}
+            invalid_count = int(self._invalid_count.item())
+        else:
+            counts = self._counts
+            sums = self._sums
+            invalid_count = self._invalid_count
+        if sum(counts.values()) == 0:
+            raise ValueError("no active finite upper-body samples")
+
+        def rms(name: str) -> float:
+            return math.sqrt(sums[name] / counts[name]) if counts[name] else 0.0
+
+        return {
+            "shoulder_rms_velocity": rms("shoulder"),
+            "elbow_rms_velocity": rms("elbow"),
+            "wrist_rms_velocity": rms("wrist"),
+            "head_angle_rms": rms("head"),
+            "action_saturation_rate": (
+                sums["saturation"] / counts["saturation"]
+                if counts["saturation"]
+                else 0.0
+            ),
+            "mean_abs_joint_power": (
+                sums["power"] / counts["power"] if counts["power"] else 0.0
+            ),
+            "invalid_count": invalid_count,
+        }

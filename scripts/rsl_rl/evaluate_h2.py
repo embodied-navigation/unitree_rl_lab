@@ -54,7 +54,13 @@ from isaaclab.utils.assets import retrieve_file_path
 from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlVecEnvWrapper
 
 import unitree_rl_lab.tasks  # noqa: F401
-from unitree_rl_lab.tasks.locomotion.robots.h2.evaluation import H2EvaluationAccumulator
+from unitree_rl_lab.tasks.locomotion.robots.h2.evaluation import (
+    H2EvaluationAccumulator,
+    H2UpperBodyDiagnostics,
+)
+from unitree_rl_lab.tasks.locomotion.robots.h2.h2_29dof.velocity_env_cfg import (
+    H2_29DOF_ACTION_JOINTS,
+)
 from unitree_rl_lab.utils.parser_cfg import parse_env_cfg
 
 
@@ -78,6 +84,18 @@ THRESHOLDS = {
     "invalid_rate": 0.01,
 }
 FOOT_LINKS = {"left_ankle_pitch_link", "right_ankle_pitch_link"}
+H2_SHOULDER_JOINTS = [
+    f"{side}_shoulder_{axis}_joint"
+    for side in ("left", "right")
+    for axis in ("pitch", "roll", "yaw")
+]
+H2_ELBOW_JOINTS = [f"{side}_elbow_joint" for side in ("left", "right")]
+H2_WRIST_JOINTS = [
+    f"{side}_wrist_{axis}_joint"
+    for side in ("left", "right")
+    for axis in ("roll", "pitch", "yaw")
+]
+H2_HEAD_JOINTS = ["head_pitch_joint", "head_yaw_joint"]
 
 
 def _scenario_commands(name: str, num_envs: int, device: str) -> torch.Tensor:
@@ -127,6 +145,8 @@ class _PreResetStateCapture:
             (manager_env.num_envs, 3), device=manager_env.device
         )
         self.joint_positions = torch.zeros_like(robot.data.joint_pos)
+        self.joint_velocities = torch.zeros_like(robot.data.joint_vel)
+        self.joint_efforts = torch.zeros_like(robot.data.applied_torque)
         self.undesired_contact = torch.zeros_like(self.captured_mask)
         self.invalid_contact = torch.zeros_like(self.captured_mask)
         self.undesired_contact_by_body = torch.zeros(
@@ -153,6 +173,8 @@ class _PreResetStateCapture:
             self.captured_mask[reset_env_ids] = True
             self.measured_velocity[reset_env_ids] = measured[reset_env_ids]
             self.joint_positions[reset_env_ids] = robot.data.joint_pos[reset_env_ids]
+            self.joint_velocities[reset_env_ids] = robot.data.joint_vel[reset_env_ids]
+            self.joint_efforts[reset_env_ids] = robot.data.applied_torque[reset_env_ids]
             self.undesired_contact[reset_env_ids] = contact[reset_env_ids]
             self.invalid_contact[reset_env_ids] = invalid_contact[reset_env_ids]
             self.undesired_contact_by_body[reset_env_ids] = contact_by_body[
@@ -187,6 +209,23 @@ def _evaluate_scenario(
     active = torch.ones(manager_env.num_envs, dtype=torch.bool, device=manager_env.device)
     accumulator = H2EvaluationAccumulator(manager_env.num_envs, device=manager_env.device)
     robot = manager_env.scene["robot"]
+    upper_body = None
+    if args_cli.task == "Unitree-H2-29dof-Velocity":
+        def joint_indices(joint_names):
+            return [robot.joint_names.index(joint_name) for joint_name in joint_names]
+
+        # RSL-RL emits normalized JointPositionAction values. Saturation is
+        # therefore diagnosed against the unit policy-action bounds, before
+        # the action term applies its per-joint physical scale.
+        upper_body = H2UpperBodyDiagnostics(
+            shoulder_indices=joint_indices(H2_SHOULDER_JOINTS),
+            elbow_indices=joint_indices(H2_ELBOW_JOINTS),
+            wrist_indices=joint_indices(H2_WRIST_JOINTS),
+            head_indices=joint_indices(H2_HEAD_JOINTS),
+            controlled_joint_indices=joint_indices(H2_29DOF_ACTION_JOINTS),
+            action_limits=[1.0] * len(H2_29DOF_ACTION_JOINTS),
+            device=manager_env.device,
+        )
     diagnostics = {
         "invalid_action_count": torch.zeros((), dtype=torch.int64, device=manager_env.device),
         "invalid_contact_count": torch.zeros((), dtype=torch.int64, device=manager_env.device),
@@ -233,7 +272,15 @@ def _evaluate_scenario(
                     capture.captured_mask
                 ]
                 joint_positions = robot.data.joint_pos.clone()
+                joint_velocities = robot.data.joint_vel.clone()
+                joint_efforts = robot.data.applied_torque.clone()
                 joint_positions[capture.captured_mask] = capture.joint_positions[
+                    capture.captured_mask
+                ]
+                joint_velocities[capture.captured_mask] = capture.joint_velocities[
+                    capture.captured_mask
+                ]
+                joint_efforts[capture.captured_mask] = capture.joint_efforts[
                     capture.captured_mask
                 ]
                 sensor_contact[capture.captured_mask] = capture.undesired_contact[
@@ -284,6 +331,14 @@ def _evaluate_scenario(
                     undesired_contact_mask=sensor_contact,
                     invalid_mask=invalid,
                 )
+                if upper_body is not None:
+                    upper_body.update(
+                        joint_velocity=joint_velocities,
+                        joint_position=joint_positions,
+                        actions=actions,
+                        joint_effort=joint_efforts,
+                        active_mask=state_sample_mask,
+                    )
                 active = survivors
 
                 # CommandManager may resample during env.step; restore the scenario
@@ -295,7 +350,14 @@ def _evaluate_scenario(
     finally:
         capture.restore()
 
-    return accumulator, accumulator.summary(), diagnostics, robot.joint_names, body_names
+    return (
+        accumulator,
+        accumulator.summary(),
+        diagnostics,
+        robot.joint_names,
+        body_names,
+        upper_body,
+    )
 
 
 def _render_diagnostics(diagnostics, joint_names: list[str], body_names: list[str]) -> dict:
@@ -389,8 +451,16 @@ def main() -> int:
 
         scenario_results = {}
         accumulators = []
+        upper_body_aggregate = None
         for name in SCENARIOS:
-            accumulator, summary, diagnostics, joint_names, diagnostic_body_names = (
+            (
+                accumulator,
+                summary,
+                diagnostics,
+                joint_names,
+                diagnostic_body_names,
+                upper_body,
+            ) = (
                 _evaluate_scenario(
                     env,
                     policy,
@@ -405,6 +475,12 @@ def main() -> int:
             summary["diagnostics"] = _render_diagnostics(
                 diagnostics, list(joint_names), diagnostic_body_names
             )
+            if upper_body is not None:
+                summary["upper_body"] = upper_body.summary()
+                if upper_body_aggregate is None:
+                    upper_body_aggregate = upper_body
+                else:
+                    upper_body_aggregate.merge(upper_body)
             accumulators.append(accumulator)
             scenario_results[name] = summary
 
@@ -431,6 +507,8 @@ def main() -> int:
         aggregate["invalid_rate"] = aggregate["invalid_count"] / (
             valid_samples + aggregate["invalid_count"]
         )
+        if upper_body_aggregate is not None:
+            aggregate["upper_body"] = upper_body_aggregate.summary()
         result = {
             "checkpoint": os.path.abspath(checkpoint),
             "seed": args_cli.seed,

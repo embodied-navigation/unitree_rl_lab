@@ -861,6 +861,135 @@ def test_h2_evaluation_accumulator_uses_active_valid_samples_and_episode_masks()
     assert summary["invalid_count"] == 1
 
 
+def test_h2_upper_body_diagnostics_formula_and_merge():
+    spec = importlib.util.spec_from_file_location("h2_upper_body", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3, 4],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    diagnostics.update(
+        joint_velocity=[[2.0, 3.0, 4.0, 0.1, 0.2]],
+        joint_position=[[0.0, 0.0, 0.0, 0.1, -0.1]],
+        actions=[[1.0, 0.5, -1.0]],
+        joint_effort=[[1.0, 2.0, 3.0, 0.0, 0.0]],
+        active_mask=[True],
+    )
+    summary = diagnostics.summary()
+    assert summary["shoulder_rms_velocity"] == pytest.approx(2.0)
+    assert summary["elbow_rms_velocity"] == pytest.approx(3.0)
+    assert summary["wrist_rms_velocity"] == pytest.approx(4.0)
+    assert summary["head_angle_rms"] == pytest.approx(0.1)
+    assert summary["action_saturation_rate"] == pytest.approx(2.0 / 3.0)
+    assert summary["mean_abs_joint_power"] == pytest.approx(20.0 / 3.0)
+    assert summary["invalid_count"] == 0
+
+    other = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3, 4],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    other.update(
+        joint_velocity=[[4.0, 6.0, 8.0, 0.0, 0.0]],
+        joint_position=[[0.0] * 5],
+        actions=[[0.0, 0.0, 0.0]],
+        joint_effort=[[0.0] * 5],
+        active_mask=[True],
+    )
+    diagnostics.merge(other)
+    merged = diagnostics.summary()
+    assert merged["shoulder_rms_velocity"] == pytest.approx(math.sqrt(10.0))
+    assert merged["elbow_rms_velocity"] == pytest.approx(math.sqrt(22.5))
+    assert merged["wrist_rms_velocity"] == pytest.approx(math.sqrt(40.0))
+    assert merged["action_saturation_rate"] == pytest.approx(1.0 / 3.0)
+
+
+def test_h2_upper_body_diagnostics_ignores_inactive_and_nonfinite_scalars():
+    spec = importlib.util.spec_from_file_location("h2_upper_body_invalid", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    diagnostics.update(
+        joint_velocity=[[2.0, float("nan"), 4.0, 0.0], [99.0] * 4],
+        joint_position=[[0.0, 0.0, 0.0, 0.2], [99.0] * 4],
+        actions=[[1.0, float("inf"), 0.0], [99.0] * 3],
+        joint_effort=[[1.0, 2.0, float("nan"), 0.0], [99.0] * 4],
+        active_mask=[True, False],
+    )
+    summary = diagnostics.summary()
+    assert summary["shoulder_rms_velocity"] == pytest.approx(2.0)
+    assert summary["wrist_rms_velocity"] == pytest.approx(4.0)
+    assert summary["head_angle_rms"] == pytest.approx(0.2)
+    assert summary["action_saturation_rate"] == pytest.approx(0.5)
+    assert summary["mean_abs_joint_power"] == pytest.approx(2.0)
+    assert summary["invalid_count"] > 0
+
+
+def test_h2_upper_body_diagnostics_rejects_shapes_and_empty_samples():
+    spec = importlib.util.spec_from_file_location("h2_upper_body_empty", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    with pytest.raises(ValueError, match="one row per environment"):
+        diagnostics.update([[0.0] * 4], [[0.0] * 4], [[0.0] * 3], [[0.0] * 4], [])
+    diagnostics.update(
+        [[0.0] * 4], [[0.0] * 4], [[0.0] * 3], [[0.0] * 4], [False]
+    )
+    with pytest.raises(ValueError, match="no active finite upper-body samples"):
+        diagnostics.summary()
+
+
+def test_h2_upper_body_diagnostics_device_backend_accepts_tensors():
+    torch = pytest.importorskip("torch")
+    spec = importlib.util.spec_from_file_location("h2_upper_body_device", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+        device="cpu",
+    )
+    diagnostics.update(
+        joint_velocity=torch.tensor([[2.0, 3.0, 4.0, 0.0]]),
+        joint_position=torch.tensor([[0.0, 0.0, 0.0, 0.1]]),
+        actions=torch.tensor([[1.0, 0.5, -1.0]]),
+        joint_effort=torch.tensor([[1.0, 2.0, 3.0, 0.0]]),
+        active_mask=torch.tensor([True]),
+    )
+    assert diagnostics.summary()["mean_abs_joint_power"] == pytest.approx(20.0 / 3.0)
+
+
 def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert H2_EVALUATOR.is_file(), H2_EVALUATOR
     source = H2_EVALUATOR.read_text(encoding="utf-8")
@@ -909,6 +1038,18 @@ def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert "return 0 if result[\"passed\"] else 1" in source
     assert "return 2" in source
     assert "finally:" in source
+
+
+def test_h2_evaluator_upper_body_diagnostics_are_29dof_only_and_name_mapped():
+    source = H2_EVALUATOR.read_text(encoding="utf-8")
+    assert "H2UpperBodyDiagnostics" in source
+    assert 'args_cli.task == "Unitree-H2-29dof-Velocity"' in source
+    assert "robot.joint_names.index(joint_name)" in source
+    assert "H2_29DOF_ACTION_JOINTS" in source
+    assert "controlled_joint_indices=list(range(29))" not in source
+    assert '"upper_body"' in source
+    assert "upper_body is not None" in source
+    assert "upper_body_aggregate.merge" in source
 
 
 def test_h2_evaluation_accumulator_accepts_explicit_invalid_mask():
