@@ -20,7 +20,8 @@ from unitree_rl_lab.assets.robots import unitree_actuators
 
 UNITREE_MODEL_DIR = "path/to/unitree_model"  # Replace with the actual path to your unitree_model directory
 UNITREE_ROS_DIR = "path/to/unitree_ros"  # Replace with the actual path to your unitree_ros package
-H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_simple.urdf")
+# H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_simple.urdf")
+H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")
 
 
 def resolve_workspace_asset(relative_path: Path) -> str:
@@ -316,10 +317,11 @@ UNITREE_H2_CFG = UnitreeArticulationCfg(
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         pos=(0.0, 0.0, 1.05),
+        # pos=(0.0, 0.0, 0.97),
         joint_pos={
             ".*_hip_pitch_joint": -0.15,
             ".*_knee_joint": 0.30,
-            ".*_ankle_pitch_joint": -0.15,
+            ".*_ankle_pitch_joint": -0.20,
         },
         joint_vel={".*": 0.0},
     ),
@@ -330,16 +332,20 @@ UNITREE_H2_CFG = UnitreeArticulationCfg(
             joint_names_expr=[".*_hip_.*"],
             effort_limit=360.0,
             velocity_limit=20.0,
-            stiffness=150.0,
-            damping=2.0,
+            # stiffness=150.0,
+            stiffness=300.0,
+            # damping=2.0,
+            damping=5.0,
             armature=0.01,
         ),
         "H2_KNEE": IdealPDActuatorCfg(
             joint_names_expr=[".*_knee_joint"],
             effort_limit=360.0,
             velocity_limit=20.0,
-            stiffness=250.0,
-            damping=2.0,
+            # stiffness=250.0,
+            stiffness=300.0,
+            # damping=2.0,
+            damping=5.0,
             armature=0.01,
         ),
         "H2_ANKLE_ROLL": IdealPDActuatorCfg(
@@ -347,30 +353,36 @@ UNITREE_H2_CFG = UnitreeArticulationCfg(
             effort_limit=19.0,
             velocity_limit=28.61,
             stiffness=60.0,
-            damping=0.3,
+            # damping=0.3,
+            damping=3.0,
             armature=0.01,
         ),
         "H2_ANKLE_PITCH": IdealPDActuatorCfg(
             joint_names_expr=[".*_ankle_pitch_joint"],
             effort_limit=66.88,
             velocity_limit=28.61,
-            stiffness=90.0,
-            damping=0.1,
+            # stiffness=90.0,
+            stiffness=60.0,
+            # damping=0.1,
+            damping=3.0,
             armature=0.01,
         ),
         "H2_WAIST_YAW": IdealPDActuatorCfg(
             joint_names_expr=["waist_yaw_joint"],
             effort_limit=120.0,
             velocity_limit=28.375,
-            stiffness=200.0,
-            damping=2.5,
+            # stiffness=200.0,
+            stiffness=300.0,
+            # damping=2.5,
+            damping=5.0,
             armature=0.01,
         ),
         "H2_WAIST_ROLL_PITCH": IdealPDActuatorCfg(
             joint_names_expr=["waist_(roll|pitch)_joint"],
             effort_limit=180.0,
             velocity_limit=28.375,
-            stiffness=200.0,
+            # stiffness=200.0,
+            stiffness=300.0,
             damping=5.0,
             armature=0.01,
         ),

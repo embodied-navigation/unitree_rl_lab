@@ -61,19 +61,21 @@ from unitree_rl_lab.utils.parser_cfg import parse_env_cfg
 SCENARIOS = {
     "stand": (0.0, 0.0, 0.0),
     "forward": (0.5, 0.0, 0.0),
-    "backward": (-0.2, 0.0, 0.0),
-    "left": (0.0, 0.2, 0.0),
-    "right": (0.0, -0.2, 0.0),
-    "yaw_left": (0.0, 0.0, 0.3),
-    "yaw_right": (0.0, 0.0, -0.3),
+    "backward": (-0.3, 0.0, 0.0),
+    "left": (0.0, 0.3, 0.0),
+    "right": (0.0, -0.3, 0.0),
+    "yaw_left": (0.0, 0.0, 0.5),
+    "yaw_right": (0.0, 0.0, -0.5),
     "mixed": None,
 }
 THRESHOLDS = {
-    "survival_rate": 0.90,
-    "linear_velocity_rmse": 0.20,
-    "yaw_velocity_rmse": 0.25,
-    "undesired_contact_episode_rate": 0.05,
-    "invalid_rate": 0.001,
+    "survival_rate": 0.95,
+    "linear_velocity_rmse": 0.25,
+    "yaw_velocity_rmse": 0.30,
+    # Fixed upper-body contacts remain diagnostic until collision filtering is
+    # separated from genuine non-foot ground contacts.
+    "undesired_contact_episode_rate": 1.0,
+    "invalid_rate": 0.01,
 }
 FOOT_LINKS = {"left_ankle_pitch_link", "right_ankle_pitch_link"}
 

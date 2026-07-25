@@ -127,12 +127,7 @@ class EventCfg:
         mode="reset",
         params={"position_range": (1.0, 1.0), "velocity_range": (-1.0, 1.0)},
     )
-    push_robot = EventTerm(
-        func=mdp.push_by_setting_velocity,
-        mode="interval",
-        interval_range_s=(5.0, 5.0),
-        params={"velocity_range": {"x": (-0.5, 0.5), "y": (-0.5, 0.5)}},
-    )
+    push_robot = None
 
 
 @configclass
@@ -140,15 +135,15 @@ class CommandsCfg:
     base_velocity = mdp.UniformLevelVelocityCommandCfg(
         asset_name="robot",
         resampling_time_range=(10.0, 10.0),
-        rel_standing_envs=0.02,
+        rel_standing_envs=0.2,
         rel_heading_envs=1.0,
         heading_command=False,
         debug_vis=True,
         ranges=mdp.UniformLevelVelocityCommandCfg.Ranges(
-            lin_vel_x=(0.2, 0.3), lin_vel_y=(-0.0, 0.0), ang_vel_z=(-0.3, 0.3)
+            lin_vel_x=(0.2, 0.3), lin_vel_y=(0.0, 0.0), ang_vel_z=(-0.5, 0.5)
         ),
         limit_ranges=mdp.UniformLevelVelocityCommandCfg.Ranges(
-            lin_vel_x=(-0.3, 1.0), lin_vel_y=(-0.3, 0.3), ang_vel_z=(-0.5, 0.5)
+            lin_vel_x=(-0.3, 0.5), lin_vel_y=(-0.3, 0.3), ang_vel_z=(-0.5, 0.5)
         ),
     )
 
@@ -195,9 +190,9 @@ class ObservationsCfg:
         joint_pos_rel = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
         joint_vel_rel = ObsTerm(func=mdp.joint_vel_rel, scale=0.05, noise=Unoise(n_min=-1.5, n_max=1.5))
         last_action = ObsTerm(func=mdp.last_action)
-        gait_phase = ObsTerm(func=mdp.gait_phase, params={"period": 0.6})
 
         def __post_init__(self):
+            self.history_length = 5
             self.enable_corruption = True
             self.concatenate_terms = True
 
@@ -213,7 +208,9 @@ class ObservationsCfg:
         joint_vel_rel = ObsTerm(func=mdp.joint_vel_rel, scale=0.05)
         joint_effort = ObsTerm(func=mdp.joint_effort, scale=0.01)
         last_action = ObsTerm(func=mdp.last_action)
-        gait_phase = ObsTerm(func=mdp.gait_phase, params={"period": 0.6})
+
+        def __post_init__(self):
+            self.history_length = 5
 
     critic: CriticCfg = CriticCfg()
 
@@ -223,10 +220,10 @@ FEET_LINKS = ["left_ankle_pitch_link", "right_ankle_pitch_link"]
 
 @configclass
 class RewardsCfg:
-    # 线速度跟踪奖励，核心指标。线速度范围x:[-0.3, 1.0], y:[-0.3, 0.3]
+    # 线速度跟踪奖励，核心指标。线速度范围x:[-0.3, 0.5], y:[-0.3, 0.3]
     track_lin_vel_xy = RewTerm(
         func=mdp.track_lin_vel_xy_yaw_frame_exp,
-        weight=1.5,
+        weight=1.3,
         params={"command_name": "base_velocity", "std": math.sqrt(0.25)},
     )
     # 角速度跟踪奖励，核心指标。角速度范围[-0.5, 0.5]
@@ -239,16 +236,16 @@ class RewardsCfg:
 
     # 速度异常惩罚，避免机器人在z轴方向有较大的线速度，在xy轴有较大的角速度。
     base_linear_velocity = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
-    base_angular_velocity = RewTerm(func=mdp.ang_vel_xy_l2, weight=-0.1)
+    base_angular_velocity = RewTerm(func=mdp.ang_vel_xy_l2, weight=-0.05)
 
     # 关节运动惩罚，避免关节速度过快、加速度过快。
-    joint_acc = RewTerm(func=mdp.joint_acc_l2, weight=-2.5e-7)
+    joint_acc = RewTerm(func=mdp.joint_acc_l2, weight=-2.5e-8)
 
     # 策略变化惩罚，避免策略在连续时间步之间变化过大，鼓励平滑的动作输出。
-    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.02)
+    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.002)
 
     # 关节位置限制惩罚，避免关节位置超过限制范围。
-    dof_pos_limits = RewTerm(func=mdp.joint_pos_limits, weight=-5.0)
+    dof_pos_limits = RewTerm(func=mdp.joint_pos_limits, weight=-2.0)
 
     # 腰部扭动惩罚，防止腰部扭动过大，导致机器人不稳定。
     joint_deviation_torso = RewTerm(
@@ -272,7 +269,7 @@ class RewardsCfg:
     flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=-10.0)
 
     # 机器高度惩罚，鼓励机器人保持一定的高度，避免过低或过高。
-    base_height = RewTerm(func=mdp.base_height_l2, weight=-10.0, params={"target_height": 0.9})
+    base_height = RewTerm(func=mdp.base_height_l2, weight=-10.0, params={"target_height": 0.97})
 
     # 机器步态奖励，鼓励机器人按照预期的步态行走，避免不稳定或不自然的步态。
     gait = RewTerm(
@@ -283,7 +280,7 @@ class RewardsCfg:
             "offset": [0.0, 0.5],
             "threshold": 0.55,
             "command_name": "base_velocity",
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=".*ankle_roll.*"),
+            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET_LINKS),
         },
     )
 
@@ -295,6 +292,7 @@ class RewardsCfg:
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET_LINKS),
         },
     )
+
     feet_slide = RewTerm(
         func=mdp.feet_slide,
         weight=-0.2,
@@ -305,6 +303,7 @@ class RewardsCfg:
     )
 
     # 机器脚抬起高度奖励，鼓励机器人在行走过程中抬起脚的高度，避免脚过低或过高。
+    # 注意，这个函数有潜在BUG，静止时得分反而更高，可能是因为脚抬起高度的计算方式导致的。
     feet_clearance = RewTerm(
         func=mdp.foot_clearance_reward,
         weight=1.0,
@@ -312,9 +311,10 @@ class RewardsCfg:
             "std": 0.05,
             "tanh_mult": 2.0,
             "target_height": 0.15,
-            "asset_cfg": SceneEntityCfg("robot", body_names=".*ankle_roll.*"),
+            "asset_cfg": SceneEntityCfg("robot", body_names=FEET_LINKS),
         },
     )
+
     feet_contact_forces = RewTerm(
         func=mdp.contact_forces,
         weight=-0.0002,
@@ -323,6 +323,7 @@ class RewardsCfg:
             "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET_LINKS),
         },
     )
+
     undesired_contacts = RewTerm(
         func=mdp.undesired_contacts,
         weight=-1,
@@ -339,7 +340,7 @@ class RewardsCfg:
 @configclass
 class TerminationsCfg:
     time_out = DoneTerm(func=mdp.time_out, time_out=True)
-    base_height = DoneTerm(func=mdp.root_height_below_minimum, params={"minimum_height": 0.7})
+    base_height = DoneTerm(func=mdp.root_height_below_minimum, params={"minimum_height": 0.5})
     # base_contact = DoneTerm(
     #     func=mdp.illegal_contact,
     #     params={

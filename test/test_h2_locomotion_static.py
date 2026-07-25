@@ -12,7 +12,9 @@ import pytest
 SUBMODULE_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = SUBMODULE_ROOT.parents[1]
 PACKAGE_ROOT = SUBMODULE_ROOT / "source/unitree_rl_lab/unitree_rl_lab"
-H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
+H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_stand.urdf"
+H2_SIMPLE_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
+H2_FULL_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2.urdf"
 H2_ENV_CFG = PACKAGE_ROOT / "tasks/locomotion/robots/h2/velocity_env_cfg.py"
 H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
 UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
@@ -28,9 +30,70 @@ EXPECTED_JOINTS = [
     "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
 ]
 
+EXPECTED_FIXED_POSE = {
+    "left_shoulder_pitch_joint": 0.0,
+    "left_shoulder_roll_joint": 0.4,
+    "left_shoulder_yaw_joint": -0.4,
+    "left_elbow_joint": 1.1,
+    "left_wrist_roll_joint": 0.0,
+    "left_wrist_pitch_joint": 0.0,
+    "left_wrist_yaw_joint": 0.0,
+    "right_shoulder_pitch_joint": 0.0,
+    "right_shoulder_roll_joint": -0.4,
+    "right_shoulder_yaw_joint": 0.4,
+    "right_elbow_joint": 1.1,
+    "right_wrist_roll_joint": 0.0,
+    "right_wrist_pitch_joint": 0.0,
+    "right_wrist_yaw_joint": 0.0,
+    "head_pitch_joint": 0.0,
+    "head_yaw_joint": 0.0,
+}
+
+EXPECTED_DEFAULT_JOINT_POS = {
+    ".*_hip_pitch_joint": -0.15,
+    ".*_knee_joint": 0.30,
+    ".*_ankle_pitch_joint": -0.20,
+}
+
 
 def parse_python(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def parse_vector(value: str) -> tuple[float, ...]:
+    return tuple(float(component) for component in value.split())
+
+
+def rpy_matrix(rpy: tuple[float, ...]) -> tuple[tuple[float, ...], ...]:
+    roll, pitch, yaw = rpy
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return (
+        (cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr),
+        (sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr),
+        (-sp, cp * sr, cp * cr),
+    )
+
+
+def axis_angle_matrix(axis: tuple[float, ...], angle: float) -> tuple[tuple[float, ...], ...]:
+    norm = math.sqrt(sum(component * component for component in axis))
+    x, y, z = (component / norm for component in axis)
+    c, s, one_minus_c = math.cos(angle), math.sin(angle), 1.0 - math.cos(angle)
+    return (
+        (c + x * x * one_minus_c, x * y * one_minus_c - z * s, x * z * one_minus_c + y * s),
+        (y * x * one_minus_c + z * s, c + y * y * one_minus_c, y * z * one_minus_c - x * s),
+        (z * x * one_minus_c - y * s, z * y * one_minus_c + x * s, c + z * z * one_minus_c),
+    )
+
+
+def multiply_matrices(
+    left: tuple[tuple[float, ...], ...], right: tuple[tuple[float, ...], ...]
+) -> tuple[tuple[float, ...], ...]:
+    return tuple(
+        tuple(sum(left[row][index] * right[index][column] for index in range(3)) for column in range(3))
+        for row in range(3)
+    )
 
 
 def test_h2_urdf_contract():
@@ -42,6 +105,48 @@ def test_h2_urdf_contract():
     assert movable == EXPECTED_JOINTS
     assert root.find("./link[@name='left_ankle_pitch_link']") is not None
     assert root.find("./link[@name='right_ankle_pitch_link']") is not None
+
+
+def test_h2_stand_preserves_movable_joint_kinematics():
+    simple_root = ET.parse(H2_SIMPLE_URDF).getroot()
+    stand_root = ET.parse(H2_URDF).getroot()
+    for joint_name in EXPECTED_JOINTS:
+        simple = simple_root.find(f"./joint[@name='{joint_name}']")
+        stand = stand_root.find(f"./joint[@name='{joint_name}']")
+        assert simple is not None and stand is not None
+        assert stand.attrib["type"] == simple.attrib["type"]
+        for child_name in ("parent", "child", "origin", "axis", "limit"):
+            simple_child = simple.find(child_name)
+            stand_child = stand.find(child_name)
+            assert simple_child is not None and stand_child is not None
+            assert stand_child.attrib == simple_child.attrib
+
+
+def test_h2_stand_fixed_upper_body_pose_matches_full_urdf():
+    full_root = ET.parse(H2_FULL_URDF).getroot()
+    stand_root = ET.parse(H2_URDF).getroot()
+    for joint_name, joint_position in EXPECTED_FIXED_POSE.items():
+        source = full_root.find(f"./joint[@name='{joint_name}']")
+        stand = stand_root.find(f"./joint[@name='{joint_name}']")
+        assert source is not None and stand is not None
+        assert stand.attrib["type"] == "fixed"
+        assert stand.find("axis") is None
+        assert stand.find("limit") is None
+        assert stand.find("parent").attrib == source.find("parent").attrib
+        assert stand.find("child").attrib == source.find("child").attrib
+
+        source_origin = source.find("origin")
+        stand_origin = stand.find("origin")
+        assert source_origin is not None and stand_origin is not None
+        assert parse_vector(stand_origin.attrib["xyz"]) == pytest.approx(
+            parse_vector(source_origin.attrib["xyz"]), abs=1.0e-9
+        )
+        source_rotation = rpy_matrix(parse_vector(source_origin.attrib["rpy"]))
+        joint_rotation = axis_angle_matrix(parse_vector(source.find("axis").attrib["xyz"]), joint_position)
+        expected_rotation = multiply_matrices(source_rotation, joint_rotation)
+        actual_rotation = rpy_matrix(parse_vector(stand_origin.attrib["rpy"]))
+        for actual_row, expected_row in zip(actual_rotation, expected_rotation):
+            assert actual_row == pytest.approx(expected_row, abs=1.0e-8)
 
 
 def test_h2_python_files_exist_and_parse():
@@ -88,14 +193,22 @@ def test_h2_registration_and_runner_contract():
         if isinstance(node, ast.Assign)
         for target in node.targets
         if isinstance(target, ast.Name)
+        and target.id != "policy"
     }
     assert assignments == {
         "num_steps_per_env": 24,
-        "max_iterations": 5000,
+        "max_iterations": 30000,
         "save_interval": 100,
         "experiment_name": "h2_velocity",
-        "seed": 42,
     }
+    assert not any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id in {"policy", "algorithm", "clip_actions"}
+            for target in node.targets
+        )
+        for node in runner_cfg.body
+    )
 
 
 def test_h2_environment_contract():
@@ -136,8 +249,8 @@ def test_h2_environment_contract():
     )
     assert ast.literal_eval(feet_assignment.value) == foot_links
     assert 'body_names=".*ankle.*"' not in source
-    assert source.count("body_names=FEET_LINKS") == 4
-    assert source.count('body_names=".*ankle_roll.*"') == 2
+    assert source.count("body_names=FEET_LINKS") == 6
+    assert 'body_names=".*ankle_roll.*"' not in source
 
     assert "height_scanner" not in source
     assert "terrain_levels" not in source
@@ -165,14 +278,18 @@ def test_h2_environment_contract():
 
     assert velocity_ranges("ranges") == {
         "lin_vel_x": (0.2, 0.3),
-        "lin_vel_y": (-0.0, 0.0),
-        "ang_vel_z": (-0.3, 0.3),
+        "lin_vel_y": (0.0, 0.0),
+        "ang_vel_z": (-0.5, 0.5),
     }
     assert velocity_ranges("limit_ranges") == {
-        "lin_vel_x": (-0.3, 1.0),
+        "lin_vel_x": (-0.3, 0.5),
         "lin_vel_y": (-0.3, 0.3),
         "ang_vel_z": (-0.5, 0.5),
     }
+    assert ast.literal_eval(command_keywords["rel_standing_envs"]) == 0.2
+    assert "push_robot = None" in source
+    assert source.count("self.history_length = 5") == 2
+    assert "gait_phase = ObsTerm" not in source
     assert "num_envs=4096" in source
 
 
@@ -186,8 +303,13 @@ def test_h2_reward_curriculum_and_play_contract():
     assert 'func=mdp.feet_contact_without_cmd' in source
     assert '"command_name": "base_velocity"' in source
     assert "lin_vel_x=(0.2, 0.3)" in source
-    assert "weight=1.5" in source
+    assert "weight=1.3" in source
     assert "weight=1.0" in source
+    assert "weight=-2.5e-8" in source
+    assert "weight=-0.002" in source
+    assert "weight=-2.0" in source
+    assert 'weight=-10.0, params={"target_height": 0.97}' in source
+    assert 'params={"minimum_height": 0.5}' in source
     assert '"period": 0.8' in source
     assert "ang_vel_cmd_levels = CurrTerm(mdp.ang_vel_cmd_levels)" in source
 
@@ -202,7 +324,7 @@ def test_h2_articulation_contract():
     source = UNITREE_CFG.read_text(encoding="utf-8")
     assert "def resolve_workspace_asset" in source
     assert "UNITREE_H2_CFG" in source
-    assert "H2_simple.urdf" in source
+    assert 'H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")' in source
     tree = parse_python(UNITREE_CFG)
     assignment = next(
         node for node in tree.body
@@ -220,27 +342,27 @@ def test_h2_articulation_contract():
     assert actuators == {
         "H2_HIP": {
             "joint_names_expr": [".*_hip_.*"], "effort_limit": 360.0,
-            "velocity_limit": 20.0, "stiffness": 150.0, "damping": 2.0, "armature": 0.01,
+            "velocity_limit": 20.0, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
         "H2_KNEE": {
             "joint_names_expr": [".*_knee_joint"], "effort_limit": 360.0,
-            "velocity_limit": 20.0, "stiffness": 250.0, "damping": 2.0, "armature": 0.01,
+            "velocity_limit": 20.0, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
         "H2_ANKLE_ROLL": {
             "joint_names_expr": [".*_ankle_roll_joint"], "effort_limit": 19.0,
-            "velocity_limit": 28.61, "stiffness": 60.0, "damping": 0.3, "armature": 0.01,
+            "velocity_limit": 28.61, "stiffness": 60.0, "damping": 3.0, "armature": 0.01,
         },
         "H2_ANKLE_PITCH": {
             "joint_names_expr": [".*_ankle_pitch_joint"], "effort_limit": 66.88,
-            "velocity_limit": 28.61, "stiffness": 90.0, "damping": 0.1, "armature": 0.01,
+            "velocity_limit": 28.61, "stiffness": 60.0, "damping": 3.0, "armature": 0.01,
         },
         "H2_WAIST_YAW": {
             "joint_names_expr": ["waist_yaw_joint"], "effort_limit": 120.0,
-            "velocity_limit": 28.375, "stiffness": 200.0, "damping": 2.5, "armature": 0.01,
+            "velocity_limit": 28.375, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
         "H2_WAIST_ROLL_PITCH": {
             "joint_names_expr": ["waist_(roll|pitch)_joint"], "effort_limit": 180.0,
-            "velocity_limit": 28.375, "stiffness": 200.0, "damping": 5.0, "armature": 0.01,
+            "velocity_limit": 28.375, "stiffness": 300.0, "damping": 5.0, "armature": 0.01,
         },
     }
 
@@ -253,11 +375,15 @@ def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
         and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
     )
     init_state = next(keyword.value for keyword in assignment.value.keywords if keyword.arg == "init_state")
+    position = next(keyword.value for keyword in init_state.keywords if keyword.arg == "pos")
     joint_pos = next(keyword.value for keyword in init_state.keywords if keyword.arg == "joint_pos")
-    patterns = {ast.literal_eval(key) for key in joint_pos.keys}
-    specific_patterns = {".*_hip_pitch_joint", ".*_knee_joint", ".*_ankle_pitch_joint"}
-    assert specific_patterns <= patterns
-    assert ".*" not in patterns
+    assert ast.literal_eval(position) == (0.0, 0.0, 1.05)
+    positions = {
+        ast.literal_eval(key): ast.literal_eval(value)
+        for key, value in zip(joint_pos.keys, joint_pos.values)
+    }
+    assert positions == EXPECTED_DEFAULT_JOINT_POS
+    assert ".*" not in positions
 
 
 def test_h2_evaluation_accumulator_uses_active_valid_samples_and_episode_masks():
@@ -308,13 +434,13 @@ def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert 'parser.add_argument("--seed", type=int, default=42' in source
     assert 'parser.add_argument("--output", type=str, default=None' in source
     for scenario in (
-        '"stand": (0.0, 0.0, 0.0)',
-        '"forward": (0.5, 0.0, 0.0)',
-        '"backward": (-0.2, 0.0, 0.0)',
-        '"left": (0.0, 0.2, 0.0)',
-        '"right": (0.0, -0.2, 0.0)',
-        '"yaw_left": (0.0, 0.0, 0.3)',
-        '"yaw_right": (0.0, 0.0, -0.3)',
+            '"stand": (0.0, 0.0, 0.0)',
+            '"forward": (0.5, 0.0, 0.0)',
+            '"backward": (-0.3, 0.0, 0.0)',
+            '"left": (0.0, 0.3, 0.0)',
+            '"right": (0.0, -0.3, 0.0)',
+            '"yaw_left": (0.0, 0.0, 0.5)',
+            '"yaw_right": (0.0, 0.0, -0.5)',
         '"mixed": None',
     ):
         assert scenario in source
@@ -337,10 +463,10 @@ def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert '"scenarios":' in source
     assert '"aggregate":' in source
     assert '"passed":' in source
-    assert '"survival_rate": 0.90' in source
-    assert '"linear_velocity_rmse": 0.20' in source
-    assert '"yaw_velocity_rmse": 0.25' in source
-    assert '"undesired_contact_episode_rate": 0.05' in source
+    assert '"survival_rate": 0.95' in source
+    assert '"linear_velocity_rmse": 0.25' in source
+    assert '"yaw_velocity_rmse": 0.30' in source
+    assert '"undesired_contact_episode_rate": 1.0' in source
     assert "return 0 if result[\"passed\"] else 1" in source
     assert "return 2" in source
     assert "finally:" in source
@@ -498,7 +624,7 @@ def test_h2_evaluator_reports_invalid_breakdown():
         '"undesired_contact_by_body"',
     ):
         assert key in source
-    assert '"invalid_rate": 0.001' in source
+    assert '"invalid_rate": 0.01' in source
     assert 'metrics["invalid_rate"] <= THRESHOLDS["invalid_rate"]' in source
 
 

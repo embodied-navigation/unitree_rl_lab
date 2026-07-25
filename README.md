@@ -87,7 +87,7 @@ Currently supports Unitree **Go2**, **H1** and **G1-29dof** robots.
 
 ## H2 Locomotion Training
 
-The `Unitree-H2-Velocity` task trains the 15-actuated-joint H2 model in Isaac Lab. It depends on the H2 asset at `assets/urdf/h2_description/H2_simple.urdf` in the complete root `legged_rl` workspace, so a standalone clone of this submodule cannot run the H2 task.
+The `Unitree-H2-Velocity` task trains the 15-actuated-joint H2 model in Isaac Lab. It depends on the H2 asset at `assets/urdf/h2_description/H2_stand.urdf` in the complete root `legged_rl` workspace, so a standalone clone of this submodule cannot run the H2 task.
 
 The local development laptop does not have Isaac Lab installed. On the validation GPU server, use its site-local isolated environment:
 
