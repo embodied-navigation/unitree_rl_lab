@@ -33,6 +33,7 @@ UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
 PPO_CFG = PACKAGE_ROOT / "tasks/locomotion/agents/rsl_rl_ppo_cfg.py"
 H2_EVALUATION = PACKAGE_ROOT / "tasks/locomotion/robots/h2/evaluation.py"
 H2_EVALUATOR = SUBMODULE_ROOT / "scripts/rsl_rl/evaluate_h2.py"
+README = SUBMODULE_ROOT / "README.md"
 
 H2_LEG_WAIST_JOINTS = [
     "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
@@ -78,6 +79,25 @@ EXPECTED_DEFAULT_JOINT_POS = {
     ".*_knee_joint": 0.30,
     ".*_ankle_pitch_joint": -0.20,
 }
+
+
+def test_h2_readme_documents_explicit_tasks_and_deployment_boundary():
+    readme = README.read_text(encoding="utf-8")
+
+    for task_id in (
+        "Unitree-H2-15dof-Velocity",
+        "Unitree-H2-29dof-Velocity",
+        "Unitree-H2-Velocity",
+    ):
+        assert task_id in readme
+
+    for contract in (
+        "31 physical joints",
+        "29 policy-controlled joints",
+        "15-DoF deployment",
+        "must not load a 29-DoF checkpoint",
+    ):
+        assert contract in readme
 
 
 def parse_python(path: Path) -> ast.Module:

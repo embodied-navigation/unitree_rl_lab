@@ -87,7 +87,15 @@ Currently supports Unitree **Go2**, **H1** and **G1-29dof** robots.
 
 ## H2 Locomotion Training
 
-The `Unitree-H2-Velocity` task trains the 15-actuated-joint H2 model in Isaac Lab. It depends on the H2 asset at `assets/urdf/h2_description/H2_stand.urdf` in the complete root `legged_rl` workspace, so a standalone clone of this submodule cannot run the H2 task.
+The H2 velocity tasks have explicit action-space variants:
+
+| Task ID | Robot asset and action space |
+| --- | --- |
+| `Unitree-H2-15dof-Velocity` | Uses `assets/urdf/h2_description/H2_stand.urdf` and controls 15 leg-and-waist joints with 15 actions. |
+| `Unitree-H2-29dof-Velocity` | Uses the full `assets/urdf/h2_description/H2.urdf`, which has 31 physical joints and 29 policy-controlled joints. The policy controls the leg, waist, and arm joints with 29 actions; the two head joints are held by PD control. |
+| `Unitree-H2-Velocity` | Compatibility alias for `Unitree-H2-15dof-Velocity`. Existing 15-DoF workflows can keep using this ID, but new configurations should use the explicit ID. |
+
+Both explicit tasks depend on H2 URDF assets in the complete root `legged_rl` workspace. A standalone clone of this submodule does not include those assets and cannot run either H2 task.
 
 The local development laptop does not have Isaac Lab installed. On the validation GPU server, use its site-local isolated environment:
 
@@ -98,19 +106,25 @@ cd <legged_rl>/modules/unitree_rl_lab
 
 On other systems, activate the Isaac Lab environment created during the normal installation flow before entering the same workspace-relative directory.
 
-Run the formal RTX 4090 training configuration with:
+Run the 15-DoF training configuration with:
 
 ```bash
-python scripts/rsl_rl/train.py --headless --task Unitree-H2-Velocity --num_envs 4096 --max_iterations 5000 --seed 42
+python scripts/rsl_rl/train.py --headless --task Unitree-H2-15dof-Velocity --num_envs 4096 --max_iterations 30000 --seed 42
 ```
 
-Evaluate a checkpoint against the fixed-command scenarios with:
+Run the 29-DoF training configuration with:
 
 ```bash
-python scripts/rsl_rl/evaluate_h2.py --headless --task Unitree-H2-Velocity --checkpoint /path/to/model.pt --num_envs 256 --duration 20 --seed 42 --output logs/h2_evaluation.json
+python scripts/rsl_rl/train.py --headless --task Unitree-H2-29dof-Velocity --num_envs 4096 --max_iterations 5000 --seed 42
 ```
 
-The configured PD parameters are initial training defaults. Verify them against the actual H2 hardware specifications before using the resulting policy beyond Isaac Lab. This task currently makes no deployment, Sim2Sim, or Sim2Real guarantees.
+Evaluate a 29-DoF checkpoint against the fixed-command scenarios with:
+
+```bash
+python scripts/rsl_rl/evaluate_h2.py --headless --task Unitree-H2-29dof-Velocity --checkpoint /path/to/model.pt --num_envs 256 --duration 20 --seed 42 --output logs/h2_29dof_evaluation.json
+```
+
+The configured PD parameters are initial training defaults. Verify them against the actual H2 hardware specifications before using a resulting policy beyond Isaac Lab. The current deployment, Sim2Sim, and Sim2Real path is a 56-observation-to-15-action, 15-DoF deployment only. It must not load a 29-DoF checkpoint. The 29-DoF task currently has no deployment, Sim2Sim, or Sim2Real guarantee.
 
 ## Deploy
 
