@@ -52,4 +52,9 @@ class H2_29DOFPPORunnerCfg(BasePPORunnerCfg):
     experiment_name = "h2_29dof_velocity"
 
 
-H2PPORunnerCfg = H2_15DOFPPORunnerCfg
+@configclass
+class H2PPORunnerCfg(BasePPORunnerCfg):
+    num_steps_per_env = 24
+    max_iterations = 30000
+    save_interval = 100
+    experiment_name = "h2_velocity"

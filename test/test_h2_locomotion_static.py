@@ -332,10 +332,13 @@ def test_h2_registration_and_runner_contract():
     assert ast.unparse(register_keywords["id"]) == "task_id"
     registry_kwargs = register_keywords["kwargs"]
     kwargs = {
-        ast.literal_eval(key): ast.literal_eval(value)
+        ast.literal_eval(key): value
         for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
     }
-    assert kwargs == {
+    assert {
+        key: ast.literal_eval(kwargs[key])
+        for key in ("env_cfg_entry_point", "play_env_cfg_entry_point")
+    } == {
         "env_cfg_entry_point": (
             "unitree_rl_lab.tasks.locomotion.robots.h2.h2_15dof.velocity_env_cfg:"
             "RobotEnvCfg"
@@ -344,20 +347,27 @@ def test_h2_registration_and_runner_contract():
             "unitree_rl_lab.tasks.locomotion.robots.h2.h2_15dof.velocity_env_cfg:"
             "RobotPlayEnvCfg"
         ),
-        "rsl_rl_cfg_entry_point": (
-            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:"
-            "H2_15DOFPPORunnerCfg"
-        ),
     }
-    registered_ids = [
-        ast.literal_eval(node.value.args[0])
+    assert ast.unparse(kwargs["rsl_rl_cfg_entry_point"]) == "runner_cfg_entry_point"
+    registrations = [
+        tuple(ast.literal_eval(argument) for argument in node.value.args)
         for node in registry_tree.body
         if isinstance(node, ast.Expr)
         and isinstance(node.value, ast.Call)
         and isinstance(node.value.func, ast.Name)
         and node.value.func.id == "_register"
     ]
-    assert registered_ids == ["Unitree-H2-15dof-Velocity", "Unitree-H2-Velocity"]
+    assert registrations == [
+        (
+            "Unitree-H2-15dof-Velocity",
+            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:"
+            "H2_15DOFPPORunnerCfg",
+        ),
+        (
+            "Unitree-H2-Velocity",
+            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:H2PPORunnerCfg",
+        ),
+    ]
 
     registry_tree = parse_python(H2_29DOF_REGISTRY)
     register_call = next(
@@ -404,6 +414,12 @@ def test_h2_registration_and_runner_contract():
             "save_interval": 100,
             "experiment_name": "h2_29dof_velocity",
         },
+        "H2PPORunnerCfg": {
+            "num_steps_per_env": 24,
+            "max_iterations": 30000,
+            "save_interval": 100,
+            "experiment_name": "h2_velocity",
+        },
     }
     for class_name, expected_assignments in expected_runners.items():
         runner_cfg = next(
@@ -436,9 +452,6 @@ def test_h2_registration_and_runner_contract():
             )
             for node in runner_cfg.body
         )
-
-    compatibility_alias = assignment_value(tree, "H2PPORunnerCfg")
-    assert ast.unparse(compatibility_alias) == "H2_15DOFPPORunnerCfg"
 
 
 def test_h2_environment_contract():

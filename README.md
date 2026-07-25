@@ -10,7 +10,7 @@
 
 This project provides a set of reinforcement learning environments for Unitree robots, built on top of [IsaacLab](https://github.com/isaac-sim/IsaacLab).
 
-Currently supports Unitree **Go2**, **H1** and **G1-29dof** robots.
+Currently supports Unitree **Go2**, **H1**, **G1-29dof**, and **H2** robots.
 
 <div align="center">
 
