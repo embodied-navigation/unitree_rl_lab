@@ -99,6 +99,24 @@ def test_h2_readme_documents_explicit_tasks_and_deployment_boundary():
     ):
         assert contract in readme
 
+    command_contracts = (
+        ("Unitree-H2-15dof-Velocity", 30000),
+        ("Unitree-H2-29dof-Velocity", 300),
+        ("Unitree-H2-29dof-Velocity", 1000),
+        ("Unitree-H2-29dof-Velocity", 5000),
+    )
+    for task_id, iterations in command_contracts:
+        assert re.search(
+            rf"python scripts/rsl_rl/train\.py[^\n]*"
+            rf"--task {re.escape(task_id)}[^\n]*"
+            rf"--max_iterations {iterations}(?:\s|$)",
+            readme,
+        )
+
+    staged_gate = readme.index("Do not start the 5000-iteration run")
+    formal_5000_command = readme.index("--max_iterations 5000")
+    assert staged_gate < formal_5000_command
+
 
 def parse_python(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

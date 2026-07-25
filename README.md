@@ -112,7 +112,25 @@ Run the 15-DoF training configuration with:
 python scripts/rsl_rl/train.py --headless --task Unitree-H2-15dof-Velocity --num_envs 4096 --max_iterations 30000 --seed 42
 ```
 
-Run the 29-DoF training configuration with:
+The 29-DoF task must pass the staged checks in the root workspace's [H2 29-DoF implementation plan](../../docs/superpowers/plans/2026-07-25-h2-29dof-velocity.md) before a formal run. Start with the 32-environment, 2-iteration shape smoke test:
+
+```bash
+python scripts/rsl_rl/train.py --headless --task Unitree-H2-29dof-Velocity --num_envs 32 --max_iterations 2 --seed 42
+```
+
+If the smoke test has no NaN/Inf, joint mapping, actuator, or self-collision initialization errors, run the 300-iteration stage:
+
+```bash
+python scripts/rsl_rl/train.py --headless --task Unitree-H2-29dof-Velocity --num_envs 4096 --max_iterations 300 --seed 42
+```
+
+Inspect survival, NaN/Inf, head drift, arm collision/oscillation, and wrist/action saturation. Continue to the 1000-iteration stage only when those checks pass:
+
+```bash
+python scripts/rsl_rl/train.py --headless --task Unitree-H2-29dof-Velocity --num_envs 4096 --max_iterations 1000 --seed 42
+```
+
+Do not start the 5000-iteration run until the smoke, 300-iteration, and 1000-iteration stages all pass the same qualitative gates. The formal training command is:
 
 ```bash
 python scripts/rsl_rl/train.py --headless --task Unitree-H2-29dof-Velocity --num_envs 4096 --max_iterations 5000 --seed 42
