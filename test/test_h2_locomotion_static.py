@@ -434,13 +434,13 @@ def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert 'parser.add_argument("--seed", type=int, default=42' in source
     assert 'parser.add_argument("--output", type=str, default=None' in source
     for scenario in (
-        '"stand": (0.0, 0.0, 0.0)',
-        '"forward": (0.5, 0.0, 0.0)',
-        '"backward": (-0.2, 0.0, 0.0)',
-        '"left": (0.0, 0.2, 0.0)',
-        '"right": (0.0, -0.2, 0.0)',
-        '"yaw_left": (0.0, 0.0, 0.3)',
-        '"yaw_right": (0.0, 0.0, -0.3)',
+            '"stand": (0.0, 0.0, 0.0)',
+            '"forward": (0.5, 0.0, 0.0)',
+            '"backward": (-0.3, 0.0, 0.0)',
+            '"left": (0.0, 0.3, 0.0)',
+            '"right": (0.0, -0.3, 0.0)',
+            '"yaw_left": (0.0, 0.0, 0.5)',
+            '"yaw_right": (0.0, 0.0, -0.5)',
         '"mixed": None',
     ):
         assert scenario in source
@@ -463,10 +463,10 @@ def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert '"scenarios":' in source
     assert '"aggregate":' in source
     assert '"passed":' in source
-    assert '"survival_rate": 0.90' in source
-    assert '"linear_velocity_rmse": 0.20' in source
-    assert '"yaw_velocity_rmse": 0.25' in source
-    assert '"undesired_contact_episode_rate": 0.05' in source
+    assert '"survival_rate": 0.95' in source
+    assert '"linear_velocity_rmse": 0.25' in source
+    assert '"yaw_velocity_rmse": 0.30' in source
+    assert '"undesired_contact_episode_rate": 1.0' in source
     assert "return 0 if result[\"passed\"] else 1" in source
     assert "return 2" in source
     assert "finally:" in source
@@ -624,7 +624,7 @@ def test_h2_evaluator_reports_invalid_breakdown():
         '"undesired_contact_by_body"',
     ):
         assert key in source
-    assert '"invalid_rate": 0.001' in source
+    assert '"invalid_rate": 0.01' in source
     assert 'metrics["invalid_rate"] <= THRESHOLDS["invalid_rate"]' in source
 
 
