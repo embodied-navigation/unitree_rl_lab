@@ -30,6 +30,18 @@ parser.add_argument(
     help="Use the pre-trained checkpoint from Nucleus.",
 )
 parser.add_argument("--real-time", action="store_true", default=False, help="Run in real-time, if possible.")
+parser.add_argument(
+    "--debug_orientation",
+    action="store_true",
+    default=False,
+    help="Print root orientation diagnostics and waist joint positions while playing.",
+)
+parser.add_argument(
+    "--debug_orientation_interval",
+    type=int,
+    default=60,
+    help="Number of simulation steps between orientation diagnostic messages.",
+)
 # append RSL-RL cli arguments
 cli_args.add_rsl_rl_args(parser)
 # append AppLauncher cli args
@@ -158,6 +170,7 @@ def main():
     if version("rsl-rl-lib").startswith("2.3."):
         obs, _ = env.get_observations()
     timestep = 0
+    debug_step = 0
     # simulate environment
     while simulation_app.is_running():
         start_time = time.time()
@@ -167,6 +180,28 @@ def main():
             actions = policy(obs)
             # env stepping
             obs, _, _, _ = env.step(actions)
+        if args_cli.debug_orientation:
+            debug_step += 1
+            if debug_step % max(1, args_cli.debug_orientation_interval) == 0:
+                robot = env.unwrapped.scene["robot"]
+                gravity = robot.data.projected_gravity_b[0]
+                root_quat = robot.data.root_quat_w[0]
+                root_pos = robot.data.root_pos_w[0]
+                flat_orientation_error = torch.sum(torch.square(gravity[:2]))
+                waist_positions = {
+                    name: round(robot.data.joint_pos[0, index].item(), 6)
+                    for index, name in enumerate(robot.joint_names)
+                    if name.startswith("waist_")
+                }
+                print(
+                    "[ORIENTATION DEBUG] "
+                    f"root_link={robot.body_names[0]}, "
+                    f"root_pos={root_pos.tolist()}, "
+                    f"root_quat_wxyz={root_quat.tolist()}, "
+                    f"projected_gravity={gravity.tolist()}, "
+                    f"flat_orientation_error={flat_orientation_error.item():.6f}, "
+                    f"waist={waist_positions}"
+                )
         if args_cli.video:
             timestep += 1
             # Exit the play loop after recording one video

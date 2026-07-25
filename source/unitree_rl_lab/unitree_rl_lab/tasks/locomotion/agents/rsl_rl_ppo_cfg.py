@@ -39,15 +39,6 @@ class BasePPORunnerCfg(RslRlOnPolicyRunnerCfg):
 @configclass
 class H2PPORunnerCfg(BasePPORunnerCfg):
     num_steps_per_env = 24
-    max_iterations = 5000
+    max_iterations = 30000
     save_interval = 100
     experiment_name = "h2_velocity"
-    seed = 42
-    clip_actions = 1.0
-    policy = RslRlPpoActorCriticCfg(
-        init_noise_std=1.0,
-        noise_std_type="log",
-        actor_hidden_dims=[512, 256, 128],
-        critic_hidden_dims=[512, 256, 128],
-        activation="elu",
-    )

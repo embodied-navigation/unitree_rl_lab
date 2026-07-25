@@ -50,21 +50,9 @@ EXPECTED_FIXED_POSE = {
 }
 
 EXPECTED_DEFAULT_JOINT_POS = {
-    "left_hip_pitch_joint": 0.065,
-    "left_hip_roll_joint": 0.09,
-    "left_hip_yaw_joint": 0.30,
-    "left_knee_joint": 0.09,
-    "left_ankle_roll_joint": -0.02,
-    "left_ankle_pitch_joint": 0.04,
-    "right_hip_pitch_joint": 0.065,
-    "right_hip_roll_joint": -0.09,
-    "right_hip_yaw_joint": -0.30,
-    "right_knee_joint": 0.09,
-    "right_ankle_roll_joint": 0.02,
-    "right_ankle_pitch_joint": 0.04,
-    "waist_yaw_joint": 0.0,
-    "waist_roll_joint": 0.0,
-    "waist_pitch_joint": 0.08,
+    ".*_hip_pitch_joint": -0.15,
+    ".*_knee_joint": 0.30,
+    ".*_ankle_pitch_joint": -0.20,
 }
 
 
@@ -209,28 +197,18 @@ def test_h2_registration_and_runner_contract():
     }
     assert assignments == {
         "num_steps_per_env": 24,
-        "max_iterations": 5000,
+        "max_iterations": 30000,
         "save_interval": 100,
         "experiment_name": "h2_velocity",
-        "seed": 42,
-        "clip_actions": 1.0,
     }
-    policy_assignment = next(
-        node for node in runner_cfg.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "policy" for target in node.targets)
+    assert not any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id in {"policy", "algorithm", "clip_actions"}
+            for target in node.targets
+        )
+        for node in runner_cfg.body
     )
-    policy_keywords = {
-        keyword.arg: ast.literal_eval(keyword.value)
-        for keyword in policy_assignment.value.keywords
-    }
-    assert policy_keywords == {
-        "init_noise_std": 1.0,
-        "noise_std_type": "log",
-        "actor_hidden_dims": [512, 256, 128],
-        "critic_hidden_dims": [512, 256, 128],
-        "activation": "elu",
-    }
 
 
 def test_h2_environment_contract():
@@ -271,8 +249,8 @@ def test_h2_environment_contract():
     )
     assert ast.literal_eval(feet_assignment.value) == foot_links
     assert 'body_names=".*ankle.*"' not in source
-    assert source.count("body_names=FEET_LINKS") == 4
-    assert source.count('body_names=".*ankle_roll.*"') == 2
+    assert source.count("body_names=FEET_LINKS") == 6
+    assert 'body_names=".*ankle_roll.*"' not in source
 
     assert "height_scanner" not in source
     assert "terrain_levels" not in source
@@ -300,14 +278,18 @@ def test_h2_environment_contract():
 
     assert velocity_ranges("ranges") == {
         "lin_vel_x": (0.2, 0.3),
-        "lin_vel_y": (-0.0, 0.0),
-        "ang_vel_z": (-0.3, 0.3),
+        "lin_vel_y": (0.0, 0.0),
+        "ang_vel_z": (-0.5, 0.5),
     }
     assert velocity_ranges("limit_ranges") == {
-        "lin_vel_x": (-0.3, 1.0),
+        "lin_vel_x": (-0.3, 0.5),
         "lin_vel_y": (-0.3, 0.3),
         "ang_vel_z": (-0.5, 0.5),
     }
+    assert ast.literal_eval(command_keywords["rel_standing_envs"]) == 0.2
+    assert "push_robot = None" in source
+    assert source.count("self.history_length = 5") == 2
+    assert "gait_phase = ObsTerm" not in source
     assert "num_envs=4096" in source
 
 
@@ -321,8 +303,13 @@ def test_h2_reward_curriculum_and_play_contract():
     assert 'func=mdp.feet_contact_without_cmd' in source
     assert '"command_name": "base_velocity"' in source
     assert "lin_vel_x=(0.2, 0.3)" in source
-    assert "weight=1.5" in source
+    assert "weight=1.3" in source
     assert "weight=1.0" in source
+    assert "weight=-2.5e-8" in source
+    assert "weight=-0.002" in source
+    assert "weight=-2.0" in source
+    assert 'weight=-10.0, params={"target_height": 0.97}' in source
+    assert 'params={"minimum_height": 0.5}' in source
     assert '"period": 0.8' in source
     assert "ang_vel_cmd_levels = CurrTerm(mdp.ang_vel_cmd_levels)" in source
 
@@ -390,7 +377,7 @@ def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
     init_state = next(keyword.value for keyword in assignment.value.keywords if keyword.arg == "init_state")
     position = next(keyword.value for keyword in init_state.keywords if keyword.arg == "pos")
     joint_pos = next(keyword.value for keyword in init_state.keywords if keyword.arg == "joint_pos")
-    assert ast.literal_eval(position) == (0.0, 0.0, 0.97)
+    assert ast.literal_eval(position) == (0.0, 0.0, 1.05)
     positions = {
         ast.literal_eval(key): ast.literal_eval(value)
         for key, value in zip(joint_pos.keys, joint_pos.values)
