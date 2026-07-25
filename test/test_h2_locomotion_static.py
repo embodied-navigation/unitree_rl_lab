@@ -26,6 +26,9 @@ H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
 H2_15DOF_REGISTRY = (
     PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_15dof/__init__.py"
 )
+H2_29DOF_REGISTRY = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_29dof/__init__.py"
+)
 UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
 PPO_CFG = PACKAGE_ROOT / "tasks/locomotion/agents/rsl_rl_ppo_cfg.py"
 H2_EVALUATION = PACKAGE_ROOT / "tasks/locomotion/robots/h2/evaluation.py"
@@ -256,7 +259,10 @@ def test_h2_action_dimensions_and_order_are_explicit():
     ):
         assert path.is_file(), path
         keywords = action_cfg_keywords(path)
-        assert ast.literal_eval(keywords["joint_names"]) == expected_joints
+        joint_names = keywords["joint_names"]
+        if isinstance(joint_names, ast.Name):
+            joint_names = assignment_value(parse_python(path), joint_names.id)
+        assert ast.literal_eval(joint_names) == expected_joints
         assert ast.literal_eval(keywords["preserve_order"]) is True
 
 
@@ -268,7 +274,7 @@ def test_h2_registration_and_runner_contract():
         if isinstance(node, ast.ImportFrom)
         for alias in node.names
     ]
-    assert imports == ["h2_15dof"]
+    assert imports == ["h2_15dof", "h2_29dof"]
 
     registry_tree = parse_python(H2_15DOF_REGISTRY)
     register_helper = next(
@@ -314,6 +320,37 @@ def test_h2_registration_and_runner_contract():
         and node.value.func.id == "_register"
     ]
     assert registered_ids == ["Unitree-H2-15dof-Velocity", "Unitree-H2-Velocity"]
+
+    registry_tree = parse_python(H2_29DOF_REGISTRY)
+    register_call = next(
+        node.value
+        for node in registry_tree.body
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "register"
+    )
+    register_keywords = {keyword.arg: keyword.value for keyword in register_call.keywords}
+    assert ast.literal_eval(register_keywords["id"]) == "Unitree-H2-29dof-Velocity"
+    registry_kwargs = register_keywords["kwargs"]
+    kwargs = {
+        ast.literal_eval(key): ast.literal_eval(value)
+        for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
+    }
+    assert kwargs == {
+        "env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_29dof.velocity_env_cfg:"
+            "RobotEnvCfg"
+        ),
+        "play_env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_29dof.velocity_env_cfg:"
+            "RobotPlayEnvCfg"
+        ),
+        "rsl_rl_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:"
+            "H2_29DOFPPORunnerCfg"
+        ),
+    }
 
     tree = parse_python(PPO_CFG)
     expected_runners = {
@@ -480,6 +517,155 @@ def test_h2_reward_curriculum_and_play_contract():
     assert "self.events.push_robot = None" in play_cfg
     assert "self.events.physics_material = None" in play_cfg
     assert "self.events.add_base_mass = None" in play_cfg
+
+
+def test_h2_29dof_observation_reward_and_validation_contract():
+    source = H2_29DOF_ENV_CFG.read_text(encoding="utf-8")
+    tree = parse_python(H2_29DOF_ENV_CFG)
+    robot_import = next(
+        node for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "unitree_rl_lab.assets.robots.unitree"
+    )
+    assert [(alias.name, alias.asname) for alias in robot_import.names] == [
+        ("H2_29DOF_URDF_PATH", None),
+        ("H2_31DOF_URDF_JOINTS", None),
+        ("UNITREE_H2_29DOF_CFG", "ROBOT_CFG"),
+    ]
+    assert ast.literal_eval(assignment_value(tree, "H2_29DOF_ACTION_JOINTS")) == (
+        H2_29DOF_ACTION_JOINTS
+    )
+
+    action_keywords = action_cfg_keywords(H2_29DOF_ENV_CFG)
+    assert ast.literal_eval(action_keywords["scale"]) == {
+        ".*_hip_.*": 0.25,
+        ".*_knee_joint": 0.25,
+        ".*_ankle_.*": 0.25,
+        "waist_.*_joint": 0.10,
+        ".*_shoulder_pitch_joint": 0.15,
+        ".*_shoulder_(roll|yaw)_joint": 0.12,
+        ".*_elbow_joint": 0.15,
+        ".*_wrist_roll_joint": 0.08,
+        ".*_wrist_(pitch|yaw)_joint": 0.04,
+    }
+    observations = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ObservationsCfg"
+    )
+    groups = {
+        node.name: node for node in observations.body if isinstance(node, ast.ClassDef)
+    }
+
+    def observation_asset_joints(group_name: str, term_name: str) -> tuple[list[str], bool]:
+        assignment = next(
+            node for node in groups[group_name].body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == term_name for target in node.targets)
+        )
+        params = call_keyword(assignment.value, "params")
+        asset_cfg = next(
+            value for key, value in zip(params.keys, params.values)
+            if ast.literal_eval(key) == "asset_cfg"
+        )
+        joint_names = call_keyword(asset_cfg, "joint_names")
+        if isinstance(joint_names, ast.Name):
+            if joint_names.id == "H2_31DOF_URDF_JOINTS":
+                resolved_joint_names = H2_31DOF_URDF_JOINTS
+            else:
+                resolved_joint_names = ast.literal_eval(assignment_value(tree, joint_names.id))
+        else:
+            resolved_joint_names = ast.literal_eval(joint_names)
+        return (
+            resolved_joint_names,
+            ast.literal_eval(call_keyword(asset_cfg, "preserve_order")),
+        )
+
+    for term_name in ("joint_pos_rel", "joint_vel_rel"):
+        assert observation_asset_joints("PolicyCfg", term_name) == (
+            H2_29DOF_ACTION_JOINTS, True
+        )
+    for term_name in ("joint_pos_rel", "joint_vel_rel", "joint_effort"):
+        assert observation_asset_joints("CriticCfg", term_name) == (
+            H2_31DOF_URDF_JOINTS, True
+        )
+    policy_term_dimensions = {
+        "base_ang_vel": 3,
+        "projected_gravity": 3,
+        "velocity_commands": 3,
+        "joint_pos_rel": len(observation_asset_joints("PolicyCfg", "joint_pos_rel")[0]),
+        "joint_vel_rel": len(observation_asset_joints("PolicyCfg", "joint_vel_rel")[0]),
+        "last_action": len(H2_29DOF_ACTION_JOINTS),
+    }
+    assert policy_term_dimensions == {
+        "base_ang_vel": 3,
+        "projected_gravity": 3,
+        "velocity_commands": 3,
+        "joint_pos_rel": 29,
+        "joint_vel_rel": 29,
+        "last_action": 29,
+    }
+    actor_frame_dimension = sum(policy_term_dimensions.values())
+    assert actor_frame_dimension == 96
+    history_assignment = next(
+        node for node in ast.walk(groups["PolicyCfg"])
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Attribute) and target.attr == "history_length"
+            for target in node.targets
+        )
+    )
+    assert ast.literal_eval(history_assignment.value) == 5
+    assert actor_frame_dimension * ast.literal_eval(history_assignment.value) == 480
+
+    rewards = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "RewardsCfg"
+    )
+    reward_terms = {
+        target.id: node.value
+        for node in rewards.body if isinstance(node, ast.Assign)
+        for target in node.targets if isinstance(target, ast.Name)
+    }
+    expected = {
+        "joint_deviation_shoulders": (
+            "mdp.joint_deviation_l1", -0.10, [".*_shoulder_.*_joint"]
+        ),
+        "joint_deviation_elbows": ("mdp.joint_deviation_l1", -0.10, [".*_elbow_joint"]),
+        "joint_deviation_wrists": (
+            "mdp.joint_deviation_l1", -0.20, [".*_wrist_.*_joint"]
+        ),
+        "head_pose_deviation": (
+            "mdp.joint_deviation_l1", -0.50, ["head_(pitch|yaw)_joint"]
+        ),
+        "upper_body_joint_vel": (
+            "mdp.joint_vel_l2", -0.001,
+            [".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_.*_joint"],
+        ),
+        "upper_body_joint_acc": (
+            "mdp.joint_acc_l2", -2.5e-8,
+            [".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_.*_joint"],
+        ),
+    }
+    for name, (func, weight, selector) in expected.items():
+        term = reward_terms[name]
+        assert ast.unparse(call_keyword(term, "func")) == func
+        assert ast.literal_eval(call_keyword(term, "weight")) == weight
+        params = call_keyword(term, "params")
+        asset_cfg = next(
+            value for key, value in zip(params.keys, params.values)
+            if ast.literal_eval(key) == "asset_cfg"
+        )
+        assert ast.literal_eval(call_keyword(asset_cfg, "joint_names")) == selector
+    assert ast.unparse(call_keyword(reward_terms["energy"], "func")) == "mdp.energy"
+    assert ast.literal_eval(call_keyword(reward_terms["energy"], "weight")) == -2e-5
+    assert sum(name == "action_rate" for name in reward_terms) == 1
+
+    assert "asset_path = Path(H2_29DOF_URDF_PATH).resolve()" in source
+    assert '"Unitree-H2-29dof-Velocity asset not found at "' in source
+    assert "from the complete legged_rl workspace." in source
+    assert "len(H2_31DOF_URDF_JOINTS) != 31" in source
+    assert "len(H2_29DOF_ACTION_JOINTS) != 29" in source
+    assert "set(H2_31DOF_URDF_JOINTS) - set(H2_29DOF_ACTION_JOINTS)" in source
 
 
 def test_h2_articulation_contract():
