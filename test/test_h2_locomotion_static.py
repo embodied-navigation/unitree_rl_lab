@@ -3,8 +3,9 @@ from __future__ import annotations
 import ast
 import importlib.util
 import math
-from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -15,20 +16,44 @@ PACKAGE_ROOT = SUBMODULE_ROOT / "source/unitree_rl_lab/unitree_rl_lab"
 H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_stand.urdf"
 H2_SIMPLE_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
 H2_FULL_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2.urdf"
-H2_ENV_CFG = PACKAGE_ROOT / "tasks/locomotion/robots/h2/velocity_env_cfg.py"
+H2_15DOF_ENV_CFG = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_15dof/velocity_env_cfg.py"
+)
+H2_29DOF_ENV_CFG = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_29dof/velocity_env_cfg.py"
+)
 H2_REGISTRY = PACKAGE_ROOT / "tasks/locomotion/robots/h2/__init__.py"
+H2_15DOF_REGISTRY = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_15dof/__init__.py"
+)
+H2_29DOF_REGISTRY = (
+    PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_29dof/__init__.py"
+)
 UNITREE_CFG = PACKAGE_ROOT / "assets/robots/unitree.py"
 PPO_CFG = PACKAGE_ROOT / "tasks/locomotion/agents/rsl_rl_ppo_cfg.py"
 H2_EVALUATION = PACKAGE_ROOT / "tasks/locomotion/robots/h2/evaluation.py"
 H2_EVALUATOR = SUBMODULE_ROOT / "scripts/rsl_rl/evaluate_h2.py"
+README = SUBMODULE_ROOT / "README.md"
 
-EXPECTED_JOINTS = [
+H2_LEG_WAIST_JOINTS = [
     "left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint",
     "left_knee_joint", "left_ankle_roll_joint", "left_ankle_pitch_joint",
     "right_hip_pitch_joint", "right_hip_roll_joint", "right_hip_yaw_joint",
     "right_knee_joint", "right_ankle_roll_joint", "right_ankle_pitch_joint",
     "waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint",
 ]
+H2_ARM_JOINTS = [
+    "left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
+    "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint",
+    "left_wrist_yaw_joint", "right_shoulder_pitch_joint", "right_shoulder_roll_joint",
+    "right_shoulder_yaw_joint", "right_elbow_joint", "right_wrist_roll_joint",
+    "right_wrist_pitch_joint", "right_wrist_yaw_joint",
+]
+H2_HEAD_JOINTS = ["head_pitch_joint", "head_yaw_joint"]
+H2_29DOF_ACTION_JOINTS = H2_LEG_WAIST_JOINTS + H2_ARM_JOINTS
+H2_31DOF_URDF_JOINTS = H2_LEG_WAIST_JOINTS + H2_HEAD_JOINTS + H2_ARM_JOINTS
+H2_31DOF_SDK_JOINTS = H2_29DOF_ACTION_JOINTS + H2_HEAD_JOINTS
+EXPECTED_JOINTS = H2_LEG_WAIST_JOINTS
 
 EXPECTED_FIXED_POSE = {
     "left_shoulder_pitch_joint": 0.0,
@@ -56,8 +81,107 @@ EXPECTED_DEFAULT_JOINT_POS = {
 }
 
 
+def test_h2_readme_documents_explicit_tasks_and_deployment_boundary():
+    readme = README.read_text(encoding="utf-8")
+
+    for task_id in (
+        "Unitree-H2-15dof-Velocity",
+        "Unitree-H2-29dof-Velocity",
+        "Unitree-H2-Velocity",
+    ):
+        assert task_id in readme
+
+    for contract in (
+        "31 physical joints",
+        "29 policy-controlled joints",
+        "15-DoF deployment",
+        "must not load a 29-DoF checkpoint",
+    ):
+        assert contract in readme
+
+    command_contracts = (
+        ("Unitree-H2-15dof-Velocity", 30000),
+        ("Unitree-H2-29dof-Velocity", 300),
+        ("Unitree-H2-29dof-Velocity", 1000),
+        ("Unitree-H2-29dof-Velocity", 5000),
+    )
+    for task_id, iterations in command_contracts:
+        assert re.search(
+            rf"python scripts/rsl_rl/train\.py[^\n]*"
+            rf"--task {re.escape(task_id)}[^\n]*"
+            rf"--max_iterations {iterations}(?:\s|$)",
+            readme,
+        )
+
+    staged_gate = readme.index("Do not start the 5000-iteration run")
+    formal_5000_command = readme.index("--max_iterations 5000")
+    assert staged_gate < formal_5000_command
+
+
 def parse_python(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def assignment_value(tree: ast.Module, name: str) -> ast.expr:
+    return next(
+        node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
+    )
+
+
+def call_keyword(call: ast.Call, name: str) -> ast.expr:
+    return next(keyword.value for keyword in call.keywords if keyword.arg == name)
+
+
+def actuator_dict_cfgs(actuator_node: ast.Dict) -> dict[str, dict[str, object]]:
+    return {
+        ast.literal_eval(key): {
+            keyword.arg: ast.literal_eval(keyword.value) for keyword in value.keywords
+        }
+        for key, value in zip(actuator_node.keys, actuator_node.values)
+        if key is not None
+    }
+
+
+def h2_lower_body_actuator_cfgs(tree: ast.Module) -> dict[str, dict[str, object]]:
+    factory = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_h2_lower_body_actuators"
+    )
+    return_node = next(node for node in factory.body if isinstance(node, ast.Return))
+    assert isinstance(return_node.value, ast.Dict)
+    return actuator_dict_cfgs(return_node.value)
+
+
+def movable_joint_names(path: Path) -> list[str]:
+    root = ET.parse(path).getroot()
+    return [
+        joint.attrib["name"]
+        for joint in root.findall("joint")
+        if joint.attrib["type"] in {"revolute", "continuous", "prismatic"}
+    ]
+
+
+def action_cfg_keywords(path: Path) -> dict[str, ast.expr]:
+    tree = parse_python(path)
+    actions_cfg = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ActionsCfg"
+    )
+    action_assignment = next(
+        node
+        for node in actions_cfg.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "JointPositionAction"
+            for target in node.targets
+        )
+    )
+    return {keyword.arg: keyword.value for keyword in action_assignment.value.keywords}
 
 
 def parse_vector(value: str) -> tuple[float, ...]:
@@ -98,13 +222,18 @@ def multiply_matrices(
 
 def test_h2_urdf_contract():
     root = ET.parse(H2_URDF).getroot()
-    movable = [
-        joint.attrib["name"] for joint in root.findall("joint")
-        if joint.attrib["type"] in {"revolute", "continuous", "prismatic"}
-    ]
-    assert movable == EXPECTED_JOINTS
+    assert movable_joint_names(H2_URDF) == EXPECTED_JOINTS
     assert root.find("./link[@name='left_ankle_pitch_link']") is not None
     assert root.find("./link[@name='right_ankle_pitch_link']") is not None
+
+
+def test_h2_15_and_29dof_urdf_contracts():
+    assert movable_joint_names(H2_URDF) == H2_LEG_WAIST_JOINTS
+    assert movable_joint_names(H2_FULL_URDF) == H2_31DOF_URDF_JOINTS
+    assert set(H2_31DOF_SDK_JOINTS) == set(H2_31DOF_URDF_JOINTS)
+    assert set(H2_HEAD_JOINTS).isdisjoint(H2_29DOF_ACTION_JOINTS)
+    assert len(H2_29DOF_ACTION_JOINTS) == 29
+    assert len(set(H2_29DOF_ACTION_JOINTS)) == 29
 
 
 def test_h2_stand_preserves_movable_joint_kinematics():
@@ -150,70 +279,191 @@ def test_h2_stand_fixed_upper_body_pose_matches_full_urdf():
 
 
 def test_h2_python_files_exist_and_parse():
-    for path in (H2_ENV_CFG, H2_REGISTRY, UNITREE_CFG, PPO_CFG):
+    for path in (H2_15DOF_ENV_CFG, H2_15DOF_REGISTRY, H2_REGISTRY, UNITREE_CFG, PPO_CFG):
         assert path.is_file(), path
         parse_python(path)
 
 
-def test_h2_registration_and_runner_contract():
-    registry = H2_REGISTRY.read_text(encoding="utf-8")
-    assert 'id="Unitree-H2-Velocity"' in registry
+def test_h2_split_environment_files_exist_and_parse():
+    for path in (H2_15DOF_ENV_CFG, H2_29DOF_ENV_CFG):
+        assert path.is_file(), path
+        parse_python(path)
 
-    registry_tree = parse_python(H2_REGISTRY)
+
+def test_h2_action_dimensions_and_order_are_explicit():
+    for path, expected_joints in (
+        (H2_15DOF_ENV_CFG, H2_LEG_WAIST_JOINTS),
+        (H2_29DOF_ENV_CFG, H2_29DOF_ACTION_JOINTS),
+    ):
+        assert path.is_file(), path
+        keywords = action_cfg_keywords(path)
+        joint_names = keywords["joint_names"]
+        if isinstance(joint_names, ast.Name):
+            joint_names = assignment_value(parse_python(path), joint_names.id)
+        assert ast.literal_eval(joint_names) == expected_joints
+        assert ast.literal_eval(keywords["preserve_order"]) is True
+
+
+def test_h2_registration_and_runner_contract():
+    root_registry = parse_python(H2_REGISTRY)
+    imports = [
+        alias.name
+        for node in root_registry.body
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    ]
+    assert imports == ["h2_15dof", "h2_29dof"]
+
+    registry_tree = parse_python(H2_15DOF_REGISTRY)
+    register_helper = next(
+        node
+        for node in registry_tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_register"
+    )
     register_call = next(
-        node.value for node in registry_tree.body
+        node.value
+        for node in register_helper.body
         if isinstance(node, ast.Expr)
         and isinstance(node.value, ast.Call)
         and isinstance(node.value.func, ast.Attribute)
         and node.value.func.attr == "register"
     )
     register_keywords = {keyword.arg: keyword.value for keyword in register_call.keywords}
+    assert ast.unparse(register_keywords["id"]) == "task_id"
     registry_kwargs = register_keywords["kwargs"]
-    runner_entry_point = next(
-        value for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
-        if ast.literal_eval(key) == "rsl_rl_cfg_entry_point"
+    kwargs = {
+        ast.literal_eval(key): value
+        for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
+    }
+    assert {
+        key: ast.literal_eval(kwargs[key])
+        for key in ("env_cfg_entry_point", "play_env_cfg_entry_point")
+    } == {
+        "env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_15dof.velocity_env_cfg:"
+            "RobotEnvCfg"
+        ),
+        "play_env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_15dof.velocity_env_cfg:"
+            "RobotPlayEnvCfg"
+        ),
+    }
+    assert ast.unparse(kwargs["rsl_rl_cfg_entry_point"]) == "runner_cfg_entry_point"
+    registrations = [
+        tuple(ast.literal_eval(argument) for argument in node.value.args)
+        for node in registry_tree.body
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "_register"
+    ]
+    assert registrations == [
+        (
+            "Unitree-H2-15dof-Velocity",
+            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:"
+            "H2_15DOFPPORunnerCfg",
+        ),
+        (
+            "Unitree-H2-Velocity",
+            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:H2PPORunnerCfg",
+        ),
+    ]
+
+    registry_tree = parse_python(H2_29DOF_REGISTRY)
+    register_call = next(
+        node.value
+        for node in registry_tree.body
+        if isinstance(node, ast.Expr)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "register"
     )
-    assert ast.literal_eval(runner_entry_point) == (
-        "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:H2PPORunnerCfg"
-    )
+    register_keywords = {keyword.arg: keyword.value for keyword in register_call.keywords}
+    assert ast.literal_eval(register_keywords["id"]) == "Unitree-H2-29dof-Velocity"
+    registry_kwargs = register_keywords["kwargs"]
+    kwargs = {
+        ast.literal_eval(key): ast.literal_eval(value)
+        for key, value in zip(registry_kwargs.keys, registry_kwargs.values)
+    }
+    assert kwargs == {
+        "env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_29dof.velocity_env_cfg:"
+            "RobotEnvCfg"
+        ),
+        "play_env_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.robots.h2.h2_29dof.velocity_env_cfg:"
+            "RobotPlayEnvCfg"
+        ),
+        "rsl_rl_cfg_entry_point": (
+            "unitree_rl_lab.tasks.locomotion.agents.rsl_rl_ppo_cfg:"
+            "H2_29DOFPPORunnerCfg"
+        ),
+    }
 
     tree = parse_python(PPO_CFG)
-    runner_cfg = next(
-        node for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "H2PPORunnerCfg"
-    )
-    assert [base.id for base in runner_cfg.bases if isinstance(base, ast.Name)] == ["BasePPORunnerCfg"]
-    assert [
-        decorator.id for decorator in runner_cfg.decorator_list
-        if isinstance(decorator, ast.Name)
-    ] == ["configclass"]
-    assignments = {
-        target.id: ast.literal_eval(node.value)
-        for node in runner_cfg.body
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-        and target.id != "policy"
+    expected_runners = {
+        "H2_15DOFPPORunnerCfg": {
+            "num_steps_per_env": 24,
+            "max_iterations": 30000,
+            "save_interval": 100,
+            "experiment_name": "h2_15dof_velocity",
+        },
+        "H2_29DOFPPORunnerCfg": {
+            "num_steps_per_env": 24,
+            "max_iterations": 5000,
+            "save_interval": 100,
+            "experiment_name": "h2_29dof_velocity",
+        },
+        "H2PPORunnerCfg": {
+            "num_steps_per_env": 24,
+            "max_iterations": 30000,
+            "save_interval": 100,
+            "experiment_name": "h2_velocity",
+        },
     }
-    assert assignments == {
-        "num_steps_per_env": 24,
-        "max_iterations": 30000,
-        "save_interval": 100,
-        "experiment_name": "h2_velocity",
-    }
-    assert not any(
-        isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id in {"policy", "algorithm", "clip_actions"}
-            for target in node.targets
+    for class_name, expected_assignments in expected_runners.items():
+        runner_cfg = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == class_name
         )
-        for node in runner_cfg.body
-    )
+        assert [base.id for base in runner_cfg.bases if isinstance(base, ast.Name)] == [
+            "BasePPORunnerCfg"
+        ]
+        assert [
+            decorator.id
+            for decorator in runner_cfg.decorator_list
+            if isinstance(decorator, ast.Name)
+        ] == ["configclass"]
+        assignments = {
+            target.id: ast.literal_eval(node.value)
+            for node in runner_cfg.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        assert assignments == expected_assignments
+        assert not any(
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id in {"policy", "algorithm", "clip_actions"}
+                for target in node.targets
+            )
+            for node in runner_cfg.body
+        )
 
 
 def test_h2_environment_contract():
-    source = H2_ENV_CFG.read_text(encoding="utf-8")
-    tree = parse_python(H2_ENV_CFG)
+    source = H2_15DOF_ENV_CFG.read_text(encoding="utf-8")
+    tree = parse_python(H2_15DOF_ENV_CFG)
+    assert (
+        "from unitree_rl_lab.assets.robots.unitree import "
+        "H2_15DOF_URDF_PATH, UNITREE_H2_15DOF_CFG as ROBOT_CFG"
+    ) in source
+    assert "asset_path = Path(H2_15DOF_URDF_PATH).resolve()" in source
+    assert '"Unitree-H2-15dof-Velocity asset not found at "' in source
+    assert "from the complete legged_rl workspace." in source
     actions_cfg = next(
         node for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name == "ActionsCfg"
@@ -294,7 +544,7 @@ def test_h2_environment_contract():
 
 
 def test_h2_reward_curriculum_and_play_contract():
-    source = H2_ENV_CFG.read_text(encoding="utf-8")
+    source = H2_15DOF_ENV_CFG.read_text(encoding="utf-8")
 
     assert "track_lin_vel_xy = RewTerm(" in source
     assert "track_ang_vel_z = RewTerm(" in source
@@ -320,25 +570,191 @@ def test_h2_reward_curriculum_and_play_contract():
     assert "self.events.add_base_mass = None" in play_cfg
 
 
-def test_h2_articulation_contract():
-    source = UNITREE_CFG.read_text(encoding="utf-8")
-    assert "def resolve_workspace_asset" in source
-    assert "UNITREE_H2_CFG" in source
-    assert 'H2_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")' in source
-    tree = parse_python(UNITREE_CFG)
-    assignment = next(
+def test_h2_29dof_observation_reward_and_validation_contract():
+    source = H2_29DOF_ENV_CFG.read_text(encoding="utf-8")
+    tree = parse_python(H2_29DOF_ENV_CFG)
+    robot_import = next(
         node for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "unitree_rl_lab.assets.robots.unitree"
+    )
+    assert [(alias.name, alias.asname) for alias in robot_import.names] == [
+        ("H2_29DOF_URDF_PATH", None),
+        ("H2_31DOF_URDF_JOINTS", None),
+        ("UNITREE_H2_29DOF_CFG", "ROBOT_CFG"),
+    ]
+    assert ast.literal_eval(assignment_value(tree, "H2_29DOF_ACTION_JOINTS")) == (
+        H2_29DOF_ACTION_JOINTS
+    )
+
+    action_keywords = action_cfg_keywords(H2_29DOF_ENV_CFG)
+    assert ast.literal_eval(action_keywords["scale"]) == {
+        ".*_hip_.*": 0.25,
+        ".*_knee_joint": 0.25,
+        ".*_ankle_.*": 0.25,
+        "waist_.*_joint": 0.10,
+        ".*_shoulder_pitch_joint": 0.15,
+        ".*_shoulder_(roll|yaw)_joint": 0.12,
+        ".*_elbow_joint": 0.15,
+        ".*_wrist_roll_joint": 0.08,
+        ".*_wrist_(pitch|yaw)_joint": 0.04,
+    }
+    observations = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ObservationsCfg"
+    )
+    groups = {
+        node.name: node for node in observations.body if isinstance(node, ast.ClassDef)
+    }
+
+    def observation_asset_joints(group_name: str, term_name: str) -> tuple[list[str], bool]:
+        assignment = next(
+            node for node in groups[group_name].body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == term_name for target in node.targets)
+        )
+        params = call_keyword(assignment.value, "params")
+        asset_cfg = next(
+            value for key, value in zip(params.keys, params.values)
+            if ast.literal_eval(key) == "asset_cfg"
+        )
+        joint_names = call_keyword(asset_cfg, "joint_names")
+        if isinstance(joint_names, ast.Name):
+            if joint_names.id == "H2_31DOF_URDF_JOINTS":
+                resolved_joint_names = H2_31DOF_URDF_JOINTS
+            else:
+                resolved_joint_names = ast.literal_eval(assignment_value(tree, joint_names.id))
+        else:
+            resolved_joint_names = ast.literal_eval(joint_names)
+        return (
+            resolved_joint_names,
+            ast.literal_eval(call_keyword(asset_cfg, "preserve_order")),
+        )
+
+    for term_name in ("joint_pos_rel", "joint_vel_rel"):
+        assert observation_asset_joints("PolicyCfg", term_name) == (
+            H2_29DOF_ACTION_JOINTS, True
+        )
+    for term_name in ("joint_pos_rel", "joint_vel_rel", "joint_effort"):
+        assert observation_asset_joints("CriticCfg", term_name) == (
+            H2_31DOF_URDF_JOINTS, True
+        )
+    policy_term_dimensions = {
+        "base_ang_vel": 3,
+        "projected_gravity": 3,
+        "velocity_commands": 3,
+        "joint_pos_rel": len(observation_asset_joints("PolicyCfg", "joint_pos_rel")[0]),
+        "joint_vel_rel": len(observation_asset_joints("PolicyCfg", "joint_vel_rel")[0]),
+        "last_action": len(H2_29DOF_ACTION_JOINTS),
+    }
+    assert policy_term_dimensions == {
+        "base_ang_vel": 3,
+        "projected_gravity": 3,
+        "velocity_commands": 3,
+        "joint_pos_rel": 29,
+        "joint_vel_rel": 29,
+        "last_action": 29,
+    }
+    actor_frame_dimension = sum(policy_term_dimensions.values())
+    assert actor_frame_dimension == 96
+    history_assignment = next(
+        node for node in ast.walk(groups["PolicyCfg"])
         if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
+        and any(
+            isinstance(target, ast.Attribute) and target.attr == "history_length"
+            for target in node.targets
+        )
     )
-    actuator_node = next(
-        keyword.value for keyword in assignment.value.keywords if keyword.arg == "actuators"
+    assert ast.literal_eval(history_assignment.value) == 5
+    assert actor_frame_dimension * ast.literal_eval(history_assignment.value) == 480
+
+    rewards = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "RewardsCfg"
     )
-    actuators = {}
-    for key, value in zip(actuator_node.keys, actuator_node.values):
-        actuators[ast.literal_eval(key)] = {
-            keyword.arg: ast.literal_eval(keyword.value) for keyword in value.keywords
-        }
+    reward_terms = {
+        target.id: node.value
+        for node in rewards.body if isinstance(node, ast.Assign)
+        for target in node.targets if isinstance(target, ast.Name)
+    }
+    expected = {
+        "joint_deviation_shoulders": (
+            "mdp.joint_deviation_l1", -0.10, [".*_shoulder_.*_joint"]
+        ),
+        "joint_deviation_elbows": ("mdp.joint_deviation_l1", -0.10, [".*_elbow_joint"]),
+        "joint_deviation_wrists": (
+            "mdp.joint_deviation_l1", -0.20, [".*_wrist_.*_joint"]
+        ),
+        "head_pose_deviation": (
+            "mdp.joint_deviation_l1", -0.50, ["head_(pitch|yaw)_joint"]
+        ),
+        "upper_body_joint_vel": (
+            "mdp.joint_vel_l2", -0.001,
+            [".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_.*_joint"],
+        ),
+        "upper_body_joint_acc": (
+            "mdp.joint_acc_l2", -2.5e-8,
+            [".*_shoulder_.*_joint", ".*_elbow_joint", ".*_wrist_.*_joint"],
+        ),
+    }
+    for name, (func, weight, selector) in expected.items():
+        term = reward_terms[name]
+        assert ast.unparse(call_keyword(term, "func")) == func
+        assert ast.literal_eval(call_keyword(term, "weight")) == weight
+        params = call_keyword(term, "params")
+        asset_cfg = next(
+            value for key, value in zip(params.keys, params.values)
+            if ast.literal_eval(key) == "asset_cfg"
+        )
+        assert ast.literal_eval(call_keyword(asset_cfg, "joint_names")) == selector
+    assert ast.unparse(call_keyword(reward_terms["energy"], "func")) == "mdp.energy"
+    assert ast.literal_eval(call_keyword(reward_terms["energy"], "weight")) == -2e-5
+    assert sum(name == "action_rate" for name in reward_terms) == 1
+
+    assert "asset_path = Path(H2_29DOF_URDF_PATH).resolve()" in source
+    assert '"Unitree-H2-29dof-Velocity asset not found at "' in source
+    assert "from the complete legged_rl workspace." in source
+    assert "len(H2_31DOF_URDF_JOINTS) != 31" in source
+    assert "len(H2_29DOF_ACTION_JOINTS) != 29" in source
+    assert "set(H2_31DOF_URDF_JOINTS) - set(H2_29DOF_ACTION_JOINTS)" in source
+
+
+def test_h2_articulation_contract():
+    tree = parse_python(UNITREE_CFG)
+    path_calls = {
+        name: assignment_value(tree, name)
+        for name in ("H2_15DOF_URDF_RELATIVE_PATH", "H2_29DOF_URDF_RELATIVE_PATH")
+    }
+    assert {
+        name: Path(ast.literal_eval(call.args[0])) for name, call in path_calls.items()
+    } == {
+        "H2_15DOF_URDF_RELATIVE_PATH": Path("assets/urdf/h2_description/H2_stand.urdf"),
+        "H2_29DOF_URDF_RELATIVE_PATH": Path("assets/urdf/h2_description/H2.urdf"),
+    }
+    assert ast.unparse(assignment_value(tree, "H2_15DOF_URDF_PATH")) == (
+        "resolve_workspace_asset(H2_15DOF_URDF_RELATIVE_PATH)"
+    )
+    assert ast.unparse(assignment_value(tree, "H2_29DOF_URDF_PATH")) == (
+        "resolve_workspace_asset(H2_29DOF_URDF_RELATIVE_PATH)"
+    )
+    assert ast.unparse(assignment_value(tree, "H2_URDF_RELATIVE_PATH")) == (
+        "H2_15DOF_URDF_RELATIVE_PATH"
+    )
+    assert ast.unparse(assignment_value(tree, "H2_URDF_PATH")) == "H2_15DOF_URDF_PATH"
+    assert ast.unparse(assignment_value(tree, "UNITREE_H2_CFG")) == "UNITREE_H2_15DOF_CFG.copy()"
+
+    articulation = assignment_value(tree, "UNITREE_H2_15DOF_CFG")
+    assert isinstance(articulation, ast.Call)
+    spawn = call_keyword(articulation, "spawn")
+    assert ast.unparse(call_keyword(spawn, "asset_path")) == "H2_15DOF_URDF_PATH"
+    assert ast.unparse(call_keyword(articulation, "actuators")) == "_h2_lower_body_actuators()"
+    assert ast.unparse(call_keyword(articulation, "joint_sdk_names")) == (
+        "H2_15DOF_SDK_JOINTS.copy()"
+    )
+    assert ast.unparse(assignment_value(tree, "H2_15DOF_SDK_JOINTS")) == (
+        "H2_31DOF_SDK_JOINTS[:15]"
+    )
+    actuators = h2_lower_body_actuator_cfgs(tree)
     assert actuators == {
         "H2_HIP": {
             "joint_names_expr": [".*_hip_.*"], "effort_limit": 360.0,
@@ -367,23 +783,97 @@ def test_h2_articulation_contract():
     }
 
 
-def test_h2_initial_joint_patterns_do_not_overlap_catch_all():
+def test_h2_29dof_articulation_pose_sdk_order_and_actuator_limits():
     tree = parse_python(UNITREE_CFG)
-    assignment = next(
-        node for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(target, ast.Name) and target.id == "UNITREE_H2_CFG" for target in node.targets)
-    )
-    init_state = next(keyword.value for keyword in assignment.value.keywords if keyword.arg == "init_state")
-    position = next(keyword.value for keyword in init_state.keywords if keyword.arg == "pos")
-    joint_pos = next(keyword.value for keyword in init_state.keywords if keyword.arg == "joint_pos")
-    assert ast.literal_eval(position) == (0.0, 0.0, 1.05)
+    assert ast.literal_eval(assignment_value(tree, "H2_31DOF_URDF_JOINTS")) == H2_31DOF_URDF_JOINTS
+    assert ast.literal_eval(assignment_value(tree, "H2_31DOF_SDK_JOINTS")) == H2_31DOF_SDK_JOINTS
+
+    articulation = assignment_value(tree, "UNITREE_H2_29DOF_CFG")
+    assert isinstance(articulation, ast.Call)
+    spawn = call_keyword(articulation, "spawn")
+    assert ast.unparse(call_keyword(spawn, "asset_path")) == "H2_29DOF_URDF_PATH"
+    init_state = call_keyword(articulation, "init_state")
+    assert ast.literal_eval(call_keyword(init_state, "pos")) == (0.0, 0.0, 1.05)
+    assert ast.literal_eval(call_keyword(init_state, "joint_vel")) == {".*": 0.0}
+    joint_pos = call_keyword(init_state, "joint_pos")
     positions = {
         ast.literal_eval(key): ast.literal_eval(value)
         for key, value in zip(joint_pos.keys, joint_pos.values)
     }
-    assert positions == EXPECTED_DEFAULT_JOINT_POS
+    assert positions == {
+        **EXPECTED_DEFAULT_JOINT_POS,
+        "left_shoulder_roll_joint": 0.40,
+        "right_shoulder_roll_joint": -0.40,
+        "left_shoulder_yaw_joint": -0.40,
+        "right_shoulder_yaw_joint": 0.40,
+        ".*_elbow_joint": 1.10,
+        "head_(pitch|yaw)_joint": 0.0,
+    }
     assert ".*" not in positions
+    assert ast.unparse(call_keyword(articulation, "joint_sdk_names")) == (
+        "H2_31DOF_SDK_JOINTS.copy()"
+    )
+
+    expected_upper_actuators = {
+        "H2_SHOULDER_PITCH": {
+            "joint_names_expr": [".*_shoulder_pitch_joint"], "effort_limit": 130.0,
+            "velocity_limit": 21.9, "stiffness": 80.0, "damping": 3.0, "armature": 0.01,
+        },
+        "H2_SHOULDER_ROLL_YAW": {
+            "joint_names_expr": [".*_shoulder_(roll|yaw)_joint"], "effort_limit": 60.0,
+            "velocity_limit": 18.7, "stiffness": 60.0, "damping": 2.0, "armature": 0.01,
+        },
+        "H2_ELBOW_WRIST_ROLL": {
+            "joint_names_expr": [".*_(elbow|wrist_roll)_joint"], "effort_limit": 60.0,
+            "velocity_limit": 18.7, "stiffness": 40.0, "damping": 2.0, "armature": 0.01,
+        },
+        "H2_WRIST_PITCH_YAW": {
+            "joint_names_expr": [".*_wrist_(pitch|yaw)_joint"], "effort_limit": 10.0,
+            "velocity_limit": 37.7, "stiffness": 20.0, "damping": 1.0, "armature": 0.01,
+        },
+        "H2_HEAD": {
+            "joint_names_expr": ["head_(pitch|yaw)_joint"], "effort_limit": 50.0,
+            "velocity_limit": 10.0, "stiffness": 40.0, "damping": 4.0, "armature": 0.01,
+        },
+    }
+    actuator_node = call_keyword(articulation, "actuators")
+    assert isinstance(actuator_node, ast.Dict)
+    assert sum(
+        key is None and ast.unparse(value) == "_h2_lower_body_actuators()"
+        for key, value in zip(actuator_node.keys, actuator_node.values)
+    ) == 1
+    lower_actuators = h2_lower_body_actuator_cfgs(tree)
+    actuators = {**lower_actuators, **actuator_dict_cfgs(actuator_node)}
+    lower_actuator_names = {
+        "H2_HIP", "H2_KNEE", "H2_ANKLE_ROLL", "H2_ANKLE_PITCH",
+        "H2_WAIST_YAW", "H2_WAIST_ROLL_PITCH",
+    }
+    assert set(actuators) == {
+        "H2_HIP", "H2_KNEE", "H2_ANKLE_ROLL", "H2_ANKLE_PITCH",
+        "H2_WAIST_YAW", "H2_WAIST_ROLL_PITCH", *expected_upper_actuators,
+    }
+    assert {name: actuators[name] for name in lower_actuator_names} == lower_actuators
+    for name, expected in expected_upper_actuators.items():
+        assert actuators[name] == expected
+
+    urdf_root = ET.parse(H2_FULL_URDF).getroot()
+    urdf_limits = {
+        joint.attrib["name"]: {
+            key: float(joint.find("limit").attrib[key]) for key in ("effort", "velocity")
+        }
+        for joint in urdf_root.findall("joint")
+        if joint.attrib["type"] != "fixed"
+    }
+    matches = {joint: [] for joint in H2_31DOF_URDF_JOINTS}
+    for actuator_name, actuator in actuators.items():
+        assert actuator["armature"] == 0.01
+        for expression in actuator["joint_names_expr"]:
+            for joint_name in matches:
+                if re.fullmatch(expression, joint_name):
+                    matches[joint_name].append(actuator_name)
+                    assert actuator["effort_limit"] <= urdf_limits[joint_name]["effort"]
+                    assert actuator["velocity_limit"] <= urdf_limits[joint_name]["velocity"]
+    assert all(len(actuator_names) == 1 for actuator_names in matches.values()), matches
 
 
 def test_h2_evaluation_accumulator_uses_active_valid_samples_and_episode_masks():
@@ -420,6 +910,200 @@ def test_h2_evaluation_accumulator_uses_active_valid_samples_and_episode_masks()
     assert math.isclose(summary["yaw_velocity_rmse"], math.sqrt(0.5))
     assert summary["undesired_contact_episode_rate"] == 1.0
     assert summary["invalid_count"] == 1
+
+
+def test_h2_upper_body_diagnostics_formula_and_merge():
+    spec = importlib.util.spec_from_file_location("h2_upper_body", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3, 4],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    diagnostics.update(
+        joint_velocity=[[2.0, 3.0, 4.0, 0.1, 0.2]],
+        joint_position=[[0.0, 0.0, 0.0, 0.1, -0.1]],
+        actions=[[1.0, 0.5, -1.0]],
+        joint_effort=[[1.0, 2.0, 3.0, 0.0, 0.0]],
+        active_mask=[True],
+    )
+    summary = diagnostics.summary()
+    assert summary["shoulder_rms_velocity"] == pytest.approx(2.0)
+    assert summary["elbow_rms_velocity"] == pytest.approx(3.0)
+    assert summary["wrist_rms_velocity"] == pytest.approx(4.0)
+    assert summary["head_angle_rms"] == pytest.approx(0.1)
+    assert summary["action_saturation_rate"] == pytest.approx(2.0 / 3.0)
+    assert summary["mean_abs_joint_power"] == pytest.approx(20.0 / 3.0)
+    assert summary["invalid_count"] == 0
+
+    other = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3, 4],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    other.update(
+        joint_velocity=[[4.0, 6.0, 8.0, 0.0, 0.0]],
+        joint_position=[[0.0] * 5],
+        actions=[[0.0, 0.0, 0.0]],
+        joint_effort=[[0.0] * 5],
+        active_mask=[True],
+    )
+    diagnostics.merge(other)
+    merged = diagnostics.summary()
+    assert merged["shoulder_rms_velocity"] == pytest.approx(math.sqrt(10.0))
+    assert merged["elbow_rms_velocity"] == pytest.approx(math.sqrt(22.5))
+    assert merged["wrist_rms_velocity"] == pytest.approx(math.sqrt(40.0))
+    assert merged["action_saturation_rate"] == pytest.approx(1.0 / 3.0)
+
+
+def test_h2_upper_body_diagnostics_ignores_inactive_and_nonfinite_scalars():
+    spec = importlib.util.spec_from_file_location("h2_upper_body_invalid", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    diagnostics.update(
+        joint_velocity=[[2.0, float("nan"), 4.0, 0.0], [99.0] * 4],
+        joint_position=[[0.0, 0.0, 0.0, 0.2], [99.0] * 4],
+        actions=[[1.0, float("inf"), 0.0], [99.0] * 3],
+        joint_effort=[[1.0, 2.0, float("nan"), 0.0], [99.0] * 4],
+        active_mask=[True, False],
+    )
+    summary = diagnostics.summary()
+    assert summary["shoulder_rms_velocity"] == pytest.approx(2.0)
+    assert summary["wrist_rms_velocity"] == pytest.approx(4.0)
+    assert summary["head_angle_rms"] == pytest.approx(0.2)
+    assert summary["action_saturation_rate"] == pytest.approx(0.5)
+    assert summary["mean_abs_joint_power"] == pytest.approx(2.0)
+    assert summary["invalid_count"] > 0
+
+
+def test_h2_upper_body_diagnostics_rejects_shapes_and_empty_samples():
+    spec = importlib.util.spec_from_file_location("h2_upper_body_empty", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+    )
+    with pytest.raises(ValueError, match="one row per environment"):
+        diagnostics.update([[0.0] * 4], [[0.0] * 4], [[0.0] * 3], [[0.0] * 4], [])
+    diagnostics.update(
+        [[0.0] * 4], [[0.0] * 4], [[0.0] * 3], [[0.0] * 4], [False]
+    )
+    with pytest.raises(ValueError, match="no active finite upper-body samples"):
+        diagnostics.summary()
+
+
+def test_h2_upper_body_diagnostics_device_backend_accepts_tensors():
+    torch = pytest.importorskip("torch")
+    spec = importlib.util.spec_from_file_location("h2_upper_body_device", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2],
+        action_limits=[1.0, 1.0, 1.0],
+        device="cpu",
+    )
+    diagnostics.update(
+        joint_velocity=torch.tensor([[2.0, 3.0, 4.0, 0.0]]),
+        joint_position=torch.tensor([[0.0, 0.0, 0.0, 0.1]]),
+        actions=torch.tensor([[1.0, 0.5, -1.0]]),
+        joint_effort=torch.tensor([[1.0, 2.0, 3.0, 0.0]]),
+        active_mask=torch.tensor([True]),
+    )
+    assert diagnostics.summary()["mean_abs_joint_power"] == pytest.approx(20.0 / 3.0)
+
+
+def test_h2_upper_body_diagnostics_saturation_boundary_is_inclusive():
+    spec = importlib.util.spec_from_file_location("h2_upper_body_boundary", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    diagnostics = module.H2UpperBodyDiagnostics(
+        shoulder_indices=[0],
+        elbow_indices=[1],
+        wrist_indices=[2],
+        head_indices=[3],
+        controlled_joint_indices=[0, 1, 2, 3],
+        action_limits=[1.0, 1.0, 2.0, 2.0],
+    )
+    diagnostics.update(
+        joint_velocity=[[0.0] * 4],
+        joint_position=[[0.0] * 4],
+        actions=[[0.98, 0.979999, -1.96, -1.959999]],
+        joint_effort=[[0.0] * 4],
+        active_mask=[True],
+    )
+    assert diagnostics.summary()["action_saturation_rate"] == pytest.approx(0.5)
+
+
+def test_h2_joint_index_mapping_handles_interleaved_and_shuffled_robot_order():
+    spec = importlib.util.spec_from_file_location("h2_joint_mapping", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    urdf_order = H2_LEG_WAIST_JOINTS + H2_HEAD_JOINTS + H2_ARM_JOINTS
+    controlled = module.resolve_joint_indices(urdf_order, H2_29DOF_ACTION_JOINTS)
+    heads = module.resolve_joint_indices(urdf_order, H2_HEAD_JOINTS)
+    assert [urdf_order[index] for index in controlled] == H2_29DOF_ACTION_JOINTS
+    assert controlled == list(range(15)) + list(range(17, 31))
+    assert heads == [15, 16]
+
+    shuffled_order = urdf_order[::2] + urdf_order[1::2]
+    shuffled_controlled = module.resolve_joint_indices(
+        shuffled_order, H2_29DOF_ACTION_JOINTS
+    )
+    shuffled_heads = module.resolve_joint_indices(shuffled_order, H2_HEAD_JOINTS)
+    assert [
+        shuffled_order[index] for index in shuffled_controlled
+    ] == H2_29DOF_ACTION_JOINTS
+    assert [shuffled_order[index] for index in shuffled_heads] == H2_HEAD_JOINTS
+
+
+def test_h2_joint_index_mapping_rejects_missing_and_duplicate_names():
+    spec = importlib.util.spec_from_file_location("h2_joint_mapping_errors", H2_EVALUATION)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    with pytest.raises(ValueError, match="missing robot joint names"):
+        module.resolve_joint_indices(["left_elbow_joint"], H2_HEAD_JOINTS)
+    with pytest.raises(ValueError, match="duplicate robot joint names"):
+        module.resolve_joint_indices(
+            ["head_pitch_joint", "head_pitch_joint"], ["head_pitch_joint"]
+        )
+    with pytest.raises(ValueError, match="duplicate expected joint names"):
+        module.resolve_joint_indices(
+            H2_HEAD_JOINTS, ["head_pitch_joint", "head_pitch_joint"]
+        )
 
 
 def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
@@ -470,6 +1154,18 @@ def test_h2_evaluator_cli_scenarios_schema_and_acceptance_contract():
     assert "return 0 if result[\"passed\"] else 1" in source
     assert "return 2" in source
     assert "finally:" in source
+
+
+def test_h2_evaluator_upper_body_diagnostics_are_29dof_only_and_name_mapped():
+    source = H2_EVALUATOR.read_text(encoding="utf-8")
+    assert "H2UpperBodyDiagnostics" in source
+    assert 'args_cli.task == "Unitree-H2-29dof-Velocity"' in source
+    assert source.count("resolve_joint_indices(") == 5
+    assert "H2_29DOF_ACTION_JOINTS" in source
+    assert "controlled_joint_indices=list(range(29))" not in source
+    assert '"upper_body"' in source
+    assert "upper_body is not None" in source
+    assert "upper_body_aggregate.merge" in source
 
 
 def test_h2_evaluation_accumulator_accepts_explicit_invalid_mask():

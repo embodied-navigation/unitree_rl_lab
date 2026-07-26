@@ -37,6 +37,22 @@ class BasePPORunnerCfg(RslRlOnPolicyRunnerCfg):
 
 
 @configclass
+class H2_15DOFPPORunnerCfg(BasePPORunnerCfg):
+    num_steps_per_env = 24
+    max_iterations = 30000
+    save_interval = 100
+    experiment_name = "h2_15dof_velocity"
+
+
+@configclass
+class H2_29DOFPPORunnerCfg(BasePPORunnerCfg):
+    num_steps_per_env = 24
+    max_iterations = 5000
+    save_interval = 100
+    experiment_name = "h2_29dof_velocity"
+
+
+@configclass
 class H2PPORunnerCfg(BasePPORunnerCfg):
     num_steps_per_env = 24
     max_iterations = 30000
