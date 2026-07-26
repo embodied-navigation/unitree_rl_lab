@@ -20,8 +20,10 @@ from unitree_rl_lab.assets.robots import unitree_actuators
 
 UNITREE_MODEL_DIR = "path/to/unitree_model"  # Replace with the actual path to your unitree_model directory
 UNITREE_ROS_DIR = "path/to/unitree_ros"  # Replace with the actual path to your unitree_ros package
-H2_15DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_stand.urdf")
-H2_29DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2.urdf")
+# H2_15DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_15dof.urdf")
+H2_15DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_15dof_backpack.urdf")
+# H2_29DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_29dof.urdf")
+H2_29DOF_URDF_RELATIVE_PATH = Path("assets/urdf/h2_description/H2_29dof_backpack.urdf")
 
 
 def resolve_workspace_asset(relative_path: Path) -> str:
