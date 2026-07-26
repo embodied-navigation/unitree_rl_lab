@@ -91,8 +91,8 @@ The H2 velocity tasks have explicit action-space variants:
 
 | Task ID | Robot asset and action space |
 | --- | --- |
-| `Unitree-H2-15dof-Velocity` | Uses `assets/urdf/h2_description/H2_stand.urdf` and controls 15 leg-and-waist joints with 15 actions. |
-| `Unitree-H2-29dof-Velocity` | Uses the full `assets/urdf/h2_description/H2.urdf`, which has 31 physical joints and 29 policy-controlled joints. The policy controls the leg, waist, and arm joints with 29 actions; the two head joints are held by PD control. |
+| `Unitree-H2-15dof-Velocity` | Uses `assets/urdf/h2_description/H2_15dof_backpack.urdf`, adds a fixed 5.5 kg backpack payload, and controls 15 leg-and-waist joints with 15 actions. The payload-free asset remains available as `H2_15dof.urdf`. |
+| `Unitree-H2-29dof-Velocity` | Uses `assets/urdf/h2_description/H2_29dof_backpack.urdf`, adds a fixed 5.5 kg backpack payload, and has 31 physical joints with 29 policy-controlled joints. The policy controls the leg, waist, and arm joints with 29 actions; the two head joints are held by PD control. The payload-free asset remains available as `H2_29dof.urdf`. |
 | `Unitree-H2-Velocity` | Compatibility alias for `Unitree-H2-15dof-Velocity`. Existing 15-DoF workflows can keep using this ID, but new configurations should use the explicit ID. |
 
 Both explicit tasks depend on H2 URDF assets in the complete root `legged_rl` workspace. A standalone clone of this submodule does not include those assets and cannot run either H2 task.
