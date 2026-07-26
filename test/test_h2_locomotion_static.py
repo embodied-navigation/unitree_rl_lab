@@ -13,9 +13,11 @@ import pytest
 SUBMODULE_ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_ROOT = SUBMODULE_ROOT.parents[1]
 PACKAGE_ROOT = SUBMODULE_ROOT / "source/unitree_rl_lab/unitree_rl_lab"
-H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_stand.urdf"
+H2_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_15dof.urdf"
+H2_BACKPACK_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_15dof_backpack.urdf"
 H2_SIMPLE_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_simple.urdf"
-H2_FULL_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2.urdf"
+H2_FULL_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_29dof.urdf"
+H2_FULL_BACKPACK_URDF = WORKSPACE_ROOT / "assets/urdf/h2_description/H2_29dof_backpack.urdf"
 H2_15DOF_ENV_CFG = (
     PACKAGE_ROOT / "tasks/locomotion/robots/h2/h2_15dof/velocity_env_cfg.py"
 )
@@ -234,6 +236,51 @@ def test_h2_15_and_29dof_urdf_contracts():
     assert set(H2_HEAD_JOINTS).isdisjoint(H2_29DOF_ACTION_JOINTS)
     assert len(H2_29DOF_ACTION_JOINTS) == 29
     assert len(set(H2_29DOF_ACTION_JOINTS)) == 29
+
+
+def test_h2_backpack_asset_contracts():
+    asset_dir = H2_URDF.parent
+    assert not (asset_dir / "H2_stand.urdf").exists()
+    assert not (asset_dir / "H2.urdf").exists()
+
+    for base_path, backpack_path in (
+        (H2_URDF, H2_BACKPACK_URDF),
+        (H2_FULL_URDF, H2_FULL_BACKPACK_URDF),
+    ):
+        base_root = ET.parse(base_path).getroot()
+        backpack_root = ET.parse(backpack_path).getroot()
+        assert movable_joint_names(backpack_path) == movable_joint_names(base_path)
+        assert base_root.find("./link[@name='backpack_link']") is None
+        assert base_root.find("./joint[@name='backpack_fixed_joint']") is None
+
+        backpack = backpack_root.find("./link[@name='backpack_link']")
+        assert backpack is not None
+        assert backpack.find("collision") is None
+        assert float(backpack.find("inertial/mass").attrib["value"]) == pytest.approx(5.5)
+        assert parse_vector(backpack.find("inertial/origin").attrib["xyz"]) == (0.0, 0.0, 0.0)
+        assert backpack.find("inertial/inertia").attrib == {
+            "ixx": "0.024298",
+            "ixy": "0",
+            "ixz": "-0.000132",
+            "iyy": "0.013846",
+            "iyz": "0",
+            "izz": "0.014324",
+        }
+        assert parse_vector(backpack.find("visual/geometry/box").attrib["size"]) == (
+            0.16,
+            0.30,
+            0.36,
+        )
+
+        fixed_joint = backpack_root.find("./joint[@name='backpack_fixed_joint']")
+        assert fixed_joint is not None
+        assert fixed_joint.attrib["type"] == "fixed"
+        assert fixed_joint.find("parent").attrib["link"] == "torso_link"
+        assert fixed_joint.find("child").attrib["link"] == "backpack_link"
+        assert parse_vector(fixed_joint.find("origin").attrib["xyz"]) == (-0.1, 0.0, 0.1)
+        assert parse_vector(fixed_joint.find("origin").attrib["rpy"]) == pytest.approx(
+            (0.0, 0.0, math.pi)
+        )
 
 
 def test_h2_stand_preserves_movable_joint_kinematics():
@@ -728,8 +775,12 @@ def test_h2_articulation_contract():
     assert {
         name: Path(ast.literal_eval(call.args[0])) for name, call in path_calls.items()
     } == {
-        "H2_15DOF_URDF_RELATIVE_PATH": Path("assets/urdf/h2_description/H2_stand.urdf"),
-        "H2_29DOF_URDF_RELATIVE_PATH": Path("assets/urdf/h2_description/H2.urdf"),
+        "H2_15DOF_URDF_RELATIVE_PATH": Path(
+            "assets/urdf/h2_description/H2_15dof_backpack.urdf"
+        ),
+        "H2_29DOF_URDF_RELATIVE_PATH": Path(
+            "assets/urdf/h2_description/H2_29dof_backpack.urdf"
+        ),
     }
     assert ast.unparse(assignment_value(tree, "H2_15DOF_URDF_PATH")) == (
         "resolve_workspace_asset(H2_15DOF_URDF_RELATIVE_PATH)"
